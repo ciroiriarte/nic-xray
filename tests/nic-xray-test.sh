@@ -278,8 +278,9 @@ cli() {  # cli <args...>: nic-xray.sh as an unprivileged user; stdout+stderr
 }
 CLI_OK=true
 # A setpriv that cannot drop to nobody this way (BusyBox) is the same as none
-if (( EUID == 0 )) && ! setpriv --reuid=65534 --regid=65534 --clear-groups true &>/dev/null; then
-    CLI_OK=false; echo "⏭️  SKIP CLI tests: running as root without a usable setpriv"
+# (and one that cannot read the script, e.g. a checkout under a 0700 home)
+if (( EUID == 0 )) && ! setpriv --reuid=65534 --regid=65534 --clear-groups test -r "$SCRIPT" &>/dev/null; then
+    CLI_OK=false; echo "⏭️  SKIP CLI tests: as root, nobody cannot run the script (no usable setpriv, or no read access)"
 fi
 if $CLI_OK; then
 # Leftover words are an error (getopt never attaches an optional value given apart)
@@ -313,8 +314,10 @@ fi
 
 # What each short letter sets: the parsing part of the script (up to the leftover
 # check) is run with the arguments, then the flags are printed
+FLAGS_MARKER='^# No positional arguments are accepted'
+grep -q "$FLAGS_MARKER" "$SCRIPT" || { echo "❌ end-of-parsing marker not found in $SCRIPT"; exit 1; }
 flags() {  # flags <args...> → "LACP VLAN BMAC OPTICS PHYSICAL VIRTUAL COLOR SORT CLUSTER FORMAT FILTER DIAGRAM"
-    { sed -n '1,/^# No positional arguments are accepted/p' "$SCRIPT"
+    { sed -n "1,/${FLAGS_MARKER}/p" "$SCRIPT"
       # shellcheck disable=SC2016  # expanded by the child shell, not here
       printf '%s\n' 'echo "$SHOW_LACP $SHOW_VLAN $SHOW_BMAC $SHOW_OPTICS $SHOW_PHYSICAL $SHOW_VIRTUAL $USE_COLOR $SORT_BY_BOND $CLUSTER_MODE $OUTPUT_FORMAT ${FILTER_LINK:-none} ${DIAGRAM_OUTPUT_FILE:-none}"'
     } | bash -s -- "$@" 2>&1

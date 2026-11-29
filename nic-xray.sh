@@ -388,7 +388,7 @@ fi
 if [[ -n "$FIELD_SEP" ]]; then
     # -s takes everything attached to it: '-sa' is the separator "a", not -s -a
     if [[ ${#FIELD_SEP} -eq 1 && "$SHORT_OPTION_LETTERS" == *"$FIELD_SEP"* ]]; then
-        printf '⚠️  Separator "%s" is also a short option letter: -s takes the rest of its word as SEP (put -s last, or use -s -%s).\n' "$FIELD_SEP" "$FIELD_SEP" >&2
+        printf '⚠️  Separator "%s" is also a short option letter; if you meant -s -%s, note that -s takes the rest of its word as SEP: put it last (-%ss).\n' "$FIELD_SEP" "$FIELD_SEP" "$FIELD_SEP" >&2
     fi
     printf -v FIELD_SEP '%b' "$FIELD_SEP"
     # \0 or \c leave nothing to print: refuse rather than silently use the default gap
