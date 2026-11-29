@@ -1,7 +1,8 @@
-Usage: nic-xray.sh [--lacp] [--vlan] [--bmac] [-o|--optics] [-p|--physical] [-V|--virtual] [--all]
-       [--no-color] [--filter-link up|down] [-s[SEP]|--separator[=SEP]]
-       [--group-bond] [--cluster bond|nic] [-m[SEC]|--metrics[=SEC]]
-       [-w[SEC]|--watch[=SEC]] [--output FORMAT] [--diagram-out FILE] [--help]
+Usage: nic-xray.sh [-l|--lacp] [-t|--vlan] [-b|--bmac] [-o|--optics] [-p|--physical]
+       [-V|--virtual] [-a|--all] [-n|--no-color] [-f|--filter-link up|down]
+       [-s[SEP]|--separator[=SEP]] [-g|--group-bond] [-c|--cluster bond|nic]
+       [-m[SEC]|--metrics[=SEC]] [-w[SEC]|--watch[=SEC]] [-O|--output FORMAT]
+       [-D|--diagram-out FILE] [-v|--version] [-h|--help]
 
 Version: 2.16.0
 
@@ -12,9 +13,10 @@ Description:
  physical topology (NUMA node, PCI slot, NIC vendor/model), and virtual interfaces.
 
 Options:
- --lacp              Show LACP Aggregator ID and Partner MAC per interface
- --vlan              Show VLAN tagging information (from LLDP)
- --bmac              Show bridge MAC address
+ -l, --lacp          Show LACP Aggregator ID and Partner MAC per interface
+ -t, --vlan          Show VLAN tagging information (from LLDP)
+ -b, --bmac          Show the Bond MAC: the bond's 802.3ad (LACP) system MAC
+                     N/A outside an 802.3ad bond
  -o, --optics        Show SFP/QSFP transceiver diagnostics (Tx/Rx power, health)
                      Health status: OK (green), WARN (yellow), ALARM (red),
                      N/DOM (no DOM data), N/A (no SFP or copper)
@@ -33,31 +35,37 @@ Options:
                      Note: OpenStack Neutron qr-*/qg-* live in per-router namespaces
                      and are not visible from the root namespace (out of scope)
                      Can be combined with --physical for a full hardware-to-software stack view.
- --all               Enable all optional columns (--lacp --vlan --bmac --optics --physical)
- --no-color          Disable color output (auto-disabled for non-terminal)
- --filter-link TYPE  Show only interfaces with link up or down
+ -a, --all           Enable all optional columns (--lacp --vlan --bmac --optics --physical)
+ -n, --no-color      Disable color output (auto-disabled for non-terminal)
+ -f, --filter-link TYPE
+                     Show only interfaces with link up or down
  -s, --separator     Show │ column separators in table output; applies to CSV too
  -sSEP, --separator=SEP
                      Use SEP as column separator in table and CSV output
- --group-bond        Sort rows by bond group, then by interface name
- --cluster MODE      Diagram clustering mode: bond (default) or nic
+                     (escapes such as \t are interpreted: -s'\t' gives a tab)
+ -g, --group-bond    Sort rows by bond group, then by interface name
+ -c, --cluster MODE  Diagram clustering mode: bond (default) or nic
                      bond: group interfaces by bond membership
                      nic: group by NUMA node and PCI slot (auto-enables -p)
  -w, --watch         Watch mode: refresh display continuously (default: 5s)
  -wSEC, --watch=SEC  Set refresh interval in seconds (1-3600)
                      Combines with --metrics: sampling duration = watch interval
-                     Table output only; requires a terminal
+                     Table output only; requires a terminal. A table taller than
+                     the terminal is cut, with a note of the hidden lines
  -m, --metrics       Sample interface traffic metrics (default: 30s)
  -mSEC, --metrics=SEC
-                     Set sampling duration in seconds (1-3600)
- --output TYPE       Output format: table (default), csv, json, dot, svg, or png
+                     Set sampling duration in seconds (1-3600); the value must be
+                     attached (--metrics=5 or -m5): '--metrics 5' is an error
+ -O, --output TYPE   Output format: table (default), csv, json, dot, svg, or png
                      dot/svg/png generate a network topology diagram
                      svg/png require graphviz (dot command)
- --diagram-out FILE  Output file path for diagrams
+ -D, --diagram-out FILE
+                     Output file path for diagrams
                      With --output svg|png: saves diagram to FILE
                      With table output (default): prints table to stdout AND saves
                      a PNG diagram to FILE (requires graphviz)
                      Default: /tmp/nic-xray-<hostname>.{svg,png}
+                     Ignored, with a warning, for csv, json and dot output
  -v, --version       Display version information
  -h, --help          Display this help message
 

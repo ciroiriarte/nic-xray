@@ -143,10 +143,11 @@ SHOW_VIRTUAL=false
 CLUSTER_MODE="bond"
 WATCH_MODE=false
 WATCH_INTERVAL=5
+WATCH_MIN_ROWS=3          # below this terminal height the table is never cut
 
 
 # Parse options using getopt
-if ! OPTIONS=$(getopt -o hvs::m::ow::pV --long help,version,lacp,vlan,bmac,optics,physical,virtual,separator::,group-bond,output:,no-color,all,filter-link:,diagram-out:,metrics::,watch::,cluster: -n "$0" -- "$@"); then
+if ! OPTIONS=$(getopt -o hvs::m::ow::pValtbnf:gc:D:O: --long help,version,lacp,vlan,bmac,optics,physical,virtual,separator::,group-bond,output:,no-color,all,filter-link:,diagram-out:,metrics::,watch::,cluster: -n "$0" -- "$@"); then
 	echo "Failed to parse options." >&2
 	exit 1
 fi
@@ -158,15 +159,15 @@ eval set -- "$OPTIONS"
 # Process options
 while true; do
 	case "$1" in
-		--lacp)
+		-l|--lacp)
 			SHOW_LACP=true
 			shift
 			;;
-		--vlan)
+		-t|--vlan)
 			SHOW_VLAN=true
 			shift
 			;;
-		--bmac)
+		-b|--bmac)
 			SHOW_BMAC=true
 			shift
 			;;
@@ -191,11 +192,11 @@ while true; do
 				shift 2
 			fi
 			;;
-		--no-color)
+		-n|--no-color)
 			USE_COLOR=false
 			shift
 			;;
-		--all)
+		-a|--all)
 			SHOW_LACP=true
 			SHOW_VLAN=true
 			SHOW_BMAC=true
@@ -203,7 +204,7 @@ while true; do
 			SHOW_PHYSICAL=true
 			shift
 			;;
-		--filter-link)
+		-f|--filter-link)
 			case "$2" in
 				up|down)
 					FILTER_LINK="$2"
@@ -239,11 +240,11 @@ while true; do
 			fi
 			shift 2
 			;;
-		--group-bond)
+		-g|--group-bond)
 			SORT_BY_BOND=true
 			shift
 			;;
-		--cluster)
+		-c|--cluster)
 			case "$2" in
 				bond|nic)
 					CLUSTER_MODE="$2"
@@ -255,11 +256,11 @@ while true; do
 			esac
 			shift 2
 			;;
-		--diagram-out)
+		-D|--diagram-out)
 			DIAGRAM_OUTPUT_FILE="$2"
 			shift 2
 			;;
-		--output)
+		-O|--output)
 			case "$2" in
 				table|csv|json|dot|svg|png)
 				OUTPUT_FORMAT="$2"
@@ -276,10 +277,11 @@ while true; do
 			exit 0
 			;;
 		-h|--help)
-			echo -e "Usage: $0 [--lacp] [--vlan] [--bmac] [-o|--optics] [-p|--physical] [-V|--virtual] [--all]"
-			echo -e "       [--no-color] [--filter-link up|down] [-s[SEP]|--separator[=SEP]]"
-			echo -e "       [--group-bond] [--cluster bond|nic] [-m[SEC]|--metrics[=SEC]]"
-			echo -e "       [-w[SEC]|--watch[=SEC]] [--output FORMAT] [--diagram-out FILE] [--help]"
+			echo -e "Usage: $0 [-l|--lacp] [-t|--vlan] [-b|--bmac] [-o|--optics] [-p|--physical]"
+			echo -e "       [-V|--virtual] [-a|--all] [-n|--no-color] [-f|--filter-link up|down]"
+			echo -e "       [-s[SEP]|--separator[=SEP]] [-g|--group-bond] [-c|--cluster bond|nic]"
+			echo -e "       [-m[SEC]|--metrics[=SEC]] [-w[SEC]|--watch[=SEC]] [-O|--output FORMAT]"
+			echo -e "       [-D|--diagram-out FILE] [-v|--version] [-h|--help]"
 			echo -e ""
 			echo -e "Version: $SCRIPT_VERSION"
 			echo -e ""
@@ -290,9 +292,10 @@ while true; do
 			echo -e " physical topology (NUMA node, PCI slot, NIC vendor/model), and virtual interfaces."
 			echo -e ""
 			echo -e "Options:"
-			echo -e " --lacp              Show LACP Aggregator ID and Partner MAC per interface"
-			echo -e " --vlan              Show VLAN tagging information (from LLDP)"
-			echo -e " --bmac              Show bridge MAC address"
+			echo -e " -l, --lacp          Show LACP Aggregator ID and Partner MAC per interface"
+			echo -e " -t, --vlan          Show VLAN tagging information (from LLDP)"
+			echo -e " -b, --bmac          Show the Bond MAC: the bond's 802.3ad (LACP) system MAC"
+			echo -e "                     N/A outside an 802.3ad bond"
 			echo -e " -o, --optics        Show SFP/QSFP transceiver diagnostics (Tx/Rx power, health)"
 			echo -e "                     Health status: OK (green), WARN (yellow), ALARM (red),"
 			echo -e "                     N/DOM (no DOM data), N/A (no SFP or copper)"
@@ -311,32 +314,37 @@ while true; do
 			echo -e "                     Note: OpenStack Neutron qr-*/qg-* live in per-router namespaces"
 			echo -e "                     and are not visible from the root namespace (out of scope)"
 			echo -e "                     Can be combined with --physical for a full hardware-to-software stack view."
-			echo -e " --all               Enable all optional columns (--lacp --vlan --bmac --optics --physical)"
-			echo -e " --no-color          Disable color output (auto-disabled for non-terminal)"
-			echo -e " --filter-link TYPE  Show only interfaces with link up or down"
+			echo -e " -a, --all           Enable all optional columns (--lacp --vlan --bmac --optics --physical)"
+			echo -e " -n, --no-color      Disable color output (auto-disabled for non-terminal)"
+			echo -e " -f, --filter-link TYPE"
+			echo -e "                     Show only interfaces with link up or down"
 			echo -e " -s, --separator     Show │ column separators in table output; applies to CSV too"
 			echo -e " -sSEP, --separator=SEP"
 			echo -e "                     Use SEP as column separator in table and CSV output"
 			echo -e "                     (escapes such as \\\\t are interpreted: -s'\\\\t' gives a tab)"
-			echo -e " --group-bond        Sort rows by bond group, then by interface name"
-			echo -e " --cluster MODE      Diagram clustering mode: bond (default) or nic"
+			echo -e " -g, --group-bond    Sort rows by bond group, then by interface name"
+			echo -e " -c, --cluster MODE  Diagram clustering mode: bond (default) or nic"
 			echo -e "                     bond: group interfaces by bond membership"
 			echo -e "                     nic: group by NUMA node and PCI slot (auto-enables -p)"
 			echo -e " -w, --watch         Watch mode: refresh display continuously (default: 5s)"
 			echo -e " -wSEC, --watch=SEC  Set refresh interval in seconds (1-3600)"
 			echo -e "                     Combines with --metrics: sampling duration = watch interval"
-			echo -e "                     Table output only; requires a terminal"
+			echo -e "                     Table output only; requires a terminal. A table taller than"
+			echo -e "                     the terminal is cut, with a note of the hidden lines"
 			echo -e " -m, --metrics       Sample interface traffic metrics (default: 30s)"
 			echo -e " -mSEC, --metrics=SEC"
-			echo -e "                     Set sampling duration in seconds (1-3600)"
-			echo -e " --output TYPE       Output format: table (default), csv, json, dot, svg, or png"
+			echo -e "                     Set sampling duration in seconds (1-3600); the value must be"
+			echo -e "                     attached (--metrics=5 or -m5): '--metrics 5' is an error"
+			echo -e " -O, --output TYPE   Output format: table (default), csv, json, dot, svg, or png"
 			echo -e "                     dot/svg/png generate a network topology diagram"
 			echo -e "                     svg/png require graphviz (dot command)"
-			echo -e " --diagram-out FILE  Output file path for diagrams"
+			echo -e " -D, --diagram-out FILE"
+			echo -e "                     Output file path for diagrams"
 			echo -e "                     With --output svg|png: saves diagram to FILE"
 			echo -e "                     With table output (default): prints table to stdout AND saves"
 			echo -e "                     a PNG diagram to FILE (requires graphviz)"
 			echo -e "                     Default: /tmp/nic-xray-<hostname>.{svg,png}"
+			echo -e "                     Ignored, with a warning, for csv, json and dot output"
 			echo -e " -v, --version       Display version information"
 			echo -e " -h, --help          Display this help message"
 			echo -e ""
@@ -357,6 +365,16 @@ while true; do
 			;;
 	esac
 done
+
+# No positional arguments are accepted: reject instead of silently ignoring them.
+# The usual cause is an optional value given as a separate word ('--metrics 5'),
+# which getopt never attaches: the option gets its default and the value is left over.
+if (( $# > 0 )); then
+	printf 'Unexpected argument: %s\n' "$1" >&2
+	printf '%s\n' "Optional values must be attached: --metrics=5 or -m5, --watch=10 or -w10, --separator=';' or -s';'." >&2
+	printf 'See %s --help.\n' "$0" >&2
+	exit 1
+fi
 
 
 # --- Separator: escapes such as \t are interpreted once, here; afterwards the
@@ -393,6 +411,12 @@ fi
 # --cluster nic auto-enables --physical data collection
 if [[ "$CLUSTER_MODE" == "nic" ]]; then
     SHOW_PHYSICAL=true
+fi
+
+# --diagram-out only applies to a rendered diagram (svg/png) or alongside the table
+if [[ -n "$DIAGRAM_OUTPUT_FILE" && "$OUTPUT_FORMAT" =~ ^(csv|json|dot)$ ]]; then
+	printf '⚠️  --diagram-out has no effect with --output %s (only table, svg and png write a diagram file); ignored.\n' "$OUTPUT_FORMAT" >&2
+	DIAGRAM_OUTPUT_FILE=""
 fi
 
 # --- Diagram format setup ---
@@ -685,6 +709,19 @@ bond_slave_perm_mac() {
         $0 == slave { found = 1; next }
         found && /^Slave Interface:/ { exit }
         found && /^Permanent HW addr:/ { print $4; exit }' "$1" 2>/dev/null
+}
+
+# Bond MAC: the 802.3ad (LACP) system MAC of a bond, from a /proc/net/bonding/<bond> file
+# Args: $1=bonding file. Prints nothing when the bond has none (modes other than 802.3ad).
+bond_system_mac() {
+    local LINE
+    while IFS= read -r LINE; do
+        if [[ "$LINE" =~ ^[[:space:]]*System\ MAC\ address:[[:space:]]*([0-9A-Fa-f:]+) ]]; then
+            printf '%s' "${BASH_REMATCH[1]}"
+            return 0
+        fi
+    done 2>/dev/null < "$1"
+    return 0
 }
 
 # Countdown sleep for watch mode (non-metrics only)
@@ -1661,7 +1698,9 @@ for IFACE in "${ENUM_IFACES[@]}"; do
         BOND_COLOR="${BOND_COLORS[$BOND_MASTER]}${BOND_MASTER}${RESET_COLOR}"
         BOND_PLAIN="$BOND_MASTER"
         MAC=$(bond_slave_perm_mac "/proc/net/bonding/${BOND_MASTER}" "$IFACE")
-        BMAC=$(grep "System MAC address" "/proc/net/bonding/${BOND_MASTER}"|awk '{ print $4 }' 2>/dev/null)
+        BMAC=$(bond_system_mac "/proc/net/bonding/${BOND_MASTER}")
+        # Only 802.3ad bonds have a system MAC: other modes show N/A, not an empty cell
+        [[ -n "$BMAC" ]] || BMAC="N/A"
     else
         BOND_COLOR="$BOND_MASTER"
         BOND_PLAIN="$BOND_MASTER"
@@ -3712,6 +3751,27 @@ if [[ "$OUTPUT_FORMAT" == "table" && -n "$DIAGRAM_OUTPUT_FILE" ]]; then
 fi
 }
 
+# Watch mode: draw the table cut to the terminal height, keeping the last line free
+# for the sampling bar and the refresh countdown, which would otherwise overwrite
+# the bottom of a table taller than the screen. (Lines wider than the terminal
+# wrap and take more rows than counted; widen the terminal or drop columns.)
+watch_render() {
+    local OUT ROWS HIDDEN
+    local -a LINES_OUT
+    OUT=$(render_output)
+    mapfile -t LINES_OUT <<< "$OUT"
+    ROWS=$(tput lines 2>/dev/null) || ROWS=""
+    [[ "$ROWS" =~ ^[0-9]+$ ]] || ROWS=0
+    if (( ROWS > WATCH_MIN_ROWS && ${#LINES_OUT[@]} > ROWS - 1 )); then
+        # Room for ROWS-2 table lines, the note, and the status line
+        HIDDEN=$(( ${#LINES_OUT[@]} - (ROWS - 2) ))
+        printf '%s\n' "${LINES_OUT[@]:0:ROWS-2}"
+        printf '⋯ %d more line(s) hidden: enlarge the terminal or use --filter-link\n' "$HIDDEN"
+    else
+        printf '%s\n' "$OUT"
+    fi
+}
+
 # --- Main Flow ---
 if $WATCH_MODE; then
     # Use alternate screen buffer for clean refresh
@@ -3730,7 +3790,7 @@ if $WATCH_MODE; then
         fi
         compute_layout
         tput cup 0 0 2>/dev/null
-        render_output
+        watch_render
         # Clear any leftover lines from previous iteration
         tput ed 2>/dev/null
         if ! $SHOW_METRICS; then

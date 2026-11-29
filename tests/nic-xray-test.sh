@@ -265,6 +265,87 @@ OUTPUT_FORMAT=table
 assert_eq "no match: table prints nothing on stdout" "" "$(render_empty_output 2>/dev/null)"
 assert_eq "no match: message on stderr" "No matching network interfaces found." "$(render_empty_output 2>&1 >/dev/null)"
 
+
+# --- Issue #35 ---
+# Leftover words are an error (getopt never attaches an optional value given apart)
+OUT=$(bash "$SCRIPT" --metrics 5 2>&1); RC=$?
+assert_eq "'--metrics 5' exits 1"              "1" "$RC"
+assert_eq "'--metrics 5' names the leftover"   "Unexpected argument: 5" "$(head -n1 <<< "$OUT")"
+assert_eq "'--metrics 5' hints the attached form" "1" "$(grep -c -- '--metrics=5 or -m5' <<< "$OUT")"
+OUT=$(bash "$SCRIPT" -a bogus 2>&1); RC=$?
+assert_eq "a stray word exits 1"               "1" "$RC"
+
+# Every option has a short form; the short ones are parsed like the long ones
+# (an invalid value reaches the same validation, before the root check)
+OUT=$(bash "$SCRIPT" -O bogus 2>&1)
+assert_eq "-O is --output"      "Invalid output format: bogus. Choose from table, csv, json, dot, svg, or png." "$OUT"
+OUT=$(bash "$SCRIPT" -f sideways 2>&1)
+assert_eq "-f is --filter-link" "Invalid filter-link value: sideways. Choose 'up' or 'down'." "$OUT"
+OUT=$(bash "$SCRIPT" -c ring 2>&1)
+assert_eq "-c is --cluster"     "Invalid cluster mode: ring. Choose 'bond' or 'nic'." "$OUT"
+HELP=$(bash "$SCRIPT" --help)
+for OPT in lacp vlan bmac optics physical virtual all no-color filter-link separator group-bond \
+           cluster metrics watch output diagram-out version help; do
+    assert_eq "help lists a short form for --$OPT" "1" \
+        "$(grep -cE -- "^ -[A-Za-z][A-Z]*[, ].*--$OPT\b|^ -[A-Za-z], --$OPT\b" <<< "$HELP" | sed 's/^[1-9][0-9]*$/1/')"
+done
+LONGS=$(grep -oE -- '--long [^ ]+' "$SCRIPT" | head -n1 | cut -d' ' -f2 | tr ',' '\n' | tr -d ':')
+SHORTS=$(grep -oE -- 'getopt -o [^ ]+' "$SCRIPT" | head -n1 | cut -d' ' -f3 | tr -d ':')
+assert_eq "as many short options as long ones" "$(grep -c '' <<< "$LONGS")" "${#SHORTS}"
+
+# --diagram-out is reported, not silently dropped, where it does nothing
+for FMT in csv json dot; do
+    OUT=$(bash "$SCRIPT" -O "$FMT" -D "$TEST_TMP/x.png" 2>&1 >/dev/null)
+    assert_eq "--diagram-out warns with --output $FMT" "1" "$(grep -c -- "--diagram-out has no effect with --output $FMT" <<< "$OUT")"
+done
+OUT=$(bash "$SCRIPT" -D "$TEST_TMP/x.png" 2>&1 >/dev/null)
+assert_eq "--diagram-out with table: no warning" "0" "$(grep -c -- '--diagram-out has no effect' <<< "$OUT")"
+
+# Bond MAC is the 802.3ad system MAC; other bond modes have none (N/A in the column)
+load_functions bond_system_mac
+BOND_FILE="$TEST_TMP/bond-lacp"
+cat > "$BOND_FILE" <<'BOND'
+Bonding Mode: IEEE 802.3ad Dynamic link aggregation
+
+802.3ad info
+LACP active: on
+System priority: 65535
+System MAC address: 3c:ec:ef:00:00:01
+Active Aggregator Info:
+	Aggregator ID: 1
+	Partner Mac Address: aa:bb:cc:dd:ee:01
+
+Slave Interface: eth0
+details actor lacp pdu:
+    system priority: 65535
+    system mac address: 3c:ec:ef:00:00:01
+BOND
+assert_eq "bond system MAC (802.3ad)" "3c:ec:ef:00:00:01" "$(bond_system_mac "$BOND_FILE")"
+printf 'Bonding Mode: fault-tolerance (active-backup)\nPrimary Slave: None\n' > "$BOND_FILE"
+assert_eq "bond system MAC (active-backup) → empty" "" "$(bond_system_mac "$BOND_FILE")"
+assert_eq "bond system MAC (missing file) → empty"  "" "$(bond_system_mac "$TEST_TMP/nope")"
+grep -q 'BMAC="N/A"' <<< "$(sed -n '/bond_system_mac "\/proc/,+2p' "$SCRIPT")"
+assert_eq "an empty Bond MAC becomes N/A" "0" "$?"
+
+# Watch mode: a table taller than the terminal is cut, keeping the last line free
+load_functions watch_render
+WATCH_MIN_ROWS=$(sed -n 's/^WATCH_MIN_ROWS=\([0-9]*\).*/\1/p' "$SCRIPT")
+[[ -n "$WATCH_MIN_ROWS" ]] || { echo "❌ WATCH_MIN_ROWS not found in $SCRIPT"; exit 1; }
+# shellcheck disable=SC2329  # stubs called by watch_render
+render_output() { local I; for (( I = 1; I <= TABLE_LINES; I++ )); do printf 'row %d\n' "$I"; done; }
+# shellcheck disable=SC2329
+tput() { [[ "$1" == lines ]] && printf '%s' "$TERM_ROWS"; }
+TABLE_LINES=30 TERM_ROWS=10; OUT=$(watch_render)
+assert_eq "watch: tall table uses ROWS-1 lines"    "9"  "$(grep -c '' <<< "$OUT")"
+assert_eq "watch: tall table keeps the top"        "row 1" "$(head -n1 <<< "$OUT")"
+assert_eq "watch: tall table notes hidden lines"   "⋯ 22 more line(s) hidden: enlarge the terminal or use --filter-link" "$(tail -n1 <<< "$OUT")"
+TABLE_LINES=9 TERM_ROWS=10; OUT=$(watch_render)
+assert_eq "watch: table that fits is whole"        "9"  "$(grep -c '' <<< "$OUT")"
+assert_eq "watch: table that fits has no note"     "row 9" "$(tail -n1 <<< "$OUT")"
+TABLE_LINES=30 TERM_ROWS=""; OUT=$(watch_render)
+assert_eq "watch: unknown height → never cut"      "30" "$(grep -c '' <<< "$OUT")"
+unset -f render_output tput
+
 echo
 if (( FAIL > 0 )); then
     echo "❌ $FAIL failed, $PASS passed"
