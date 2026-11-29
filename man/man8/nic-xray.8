@@ -68,6 +68,15 @@ Every option has a short and a long form. An optional value
 must be attached to the option
 .RB ( \-\-metrics=5 " or " \-m5 ):
 given as a separate word it is left over, and leftover words are an error.
+Short options can be combined
+.RB ( \-ltb ),
+but
+.B \-s
+takes the rest of its word as
+.IR SEP :
+put it last
+.RB ( \-as ", not " \-sa ).
+A one\-letter separator that is also an option letter draws a warning.
 .TP
 .BR \-l ", " \-\-lacp
 Show LACP Aggregator ID and Partner MAC for each bonded interface. Displays
@@ -315,8 +324,9 @@ sleep between iterations). Without
 .BR \-\-metrics ,
 a countdown timer is displayed between refreshes.
 .IP
-The last line of the terminal is kept for the sampling bar and the countdown: a
-table taller than the terminal is cut, and a final line tells how many lines are
+The last line of the terminal is kept for the sampling bar and the countdown.
+Lines are not wrapped (a row wider than the terminal is cut at the right edge),
+and a table taller than the terminal is cut, and a final line tells how many lines are
 hidden (enlarge the terminal, or narrow the rows with
 .BR \-\-filter\-link ).
 .TP

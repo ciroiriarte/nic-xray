@@ -70,19 +70,19 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
 | **Switching** | LLDP peer | Connected switch name, port, and port description |
 | | Cisco ACI support | Automatic detection of ACI fabric switches via vendor TLVs |
 | | VLAN tagging (`-t`, `--vlan`) | Tagged VLANs with PVID identification |
-| **Optics** (`--optics`) | SFP/QSFP type | Transceiver module identification |
+| **Optics** (`-o`, `--optics`) | SFP/QSFP type | Transceiver module identification |
 | | Tx/Rx power | Optical signal levels in dBm |
 | | Health status | OK / WARN / ALARM based on DOM thresholds |
 | | Multi-lane support | Per-channel diagnostics for QSFP+/QSFP28 |
 | | Lane variance | Flags outlier channels with >2 dB deviation |
-| **Physical** (`--physical`) | NUMA node | CPU/memory affinity for each NIC |
+| **Physical** (`-p`, `--physical`) | NUMA node | CPU/memory affinity for each NIC |
 | | PCI slot | Shared PCI slot groups multi-port NICs |
 | | NIC vendor/model | Hardware identification via `lspci` |
-| **Virtual** (`--virtual`) | Type | Virtual interface type (VLAN, bridge, tap/tun, VXLAN, GRE, WireGuard, ZeroTier, OvS) |
+| **Virtual** (`-V`, `--virtual`) | Type | Virtual interface type (VLAN, bridge, tap/tun, VXLAN, GRE, WireGuard, ZeroTier, OvS) |
 | | Parent | Logical parent interface (tree-indented with └─ prefix) |
 | | Encap | Encapsulation overhead in bytes |
 | | W (Warning) | MTU warning: ! (yellow FRAG <1500B), ✗ (red DROP <576B effective) |
-| **Metrics** (`--metrics`) | Throughput | Real-time Rx/Tx bitrate (bps/Kbps/Mbps/Gbps) |
+| **Metrics** (`-m`, `--metrics`) | Throughput | Real-time Rx/Tx bitrate (bps/Kbps/Mbps/Gbps) |
 | | Packets/s | Rx/Tx packet rates |
 | | Drops & errors | Rx/Tx drops, errors, and FIFO errors |
 | **Output** | Table | Dynamic column widths, optional separators |
@@ -92,8 +92,8 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
 | **Filtering** | Link filter | Show only up or down interfaces |
 | | Bond grouping | Sort and group rows by bond membership |
 | | Physical sorting | Sort by NUMA → PCI slot → interface (with `--physical`) |
-| | Diagram clustering | `--cluster bond` (default) or `--cluster nic` for DOT |
-| | Color control | Auto-detect TTY, `--no-color` override |
+| | Diagram clustering | `-c`/`--cluster bond` (default) or `--cluster nic` for DOT |
+| | Color control | Auto-detect TTY, `-n`/`--no-color` override |
 
 ## ⚙️ Requirements
 
@@ -483,7 +483,7 @@ Every option has a short form:
 | `-n` | `--no-color` | `-D` | `--diagram-out FILE` |
 | `-v` | `--version` | `-h` | `--help` |
 
-`-a`, `-n` and `-O` mean the same as in `nic-health.sh`. Words that are not options are an error.
+`-a`, `-n` and `-O` mean the same as in `nic-health.sh`. Words that are not options are an error. Short options combine (`-ltb`), but `-s` takes the rest of its word as the separator, so put it last: `-as`, not `-sa`; a one-letter separator that is also an option letter gets a warning.
 
 ### Optional columns
 
@@ -507,7 +507,7 @@ sudo nic-xray.sh --watch=10            # Refresh the table every 10s (Ctrl-C to 
 sudo nic-xray.sh -w10 -m               # Live view: metrics sampled over each 10s refresh
 ```
 
-In watch mode the last terminal line is kept for the sampling bar and the countdown. A table taller than the terminal is cut, and a final line says how many lines are hidden.
+In watch mode the last terminal line is kept for the sampling bar and the countdown. Lines are not wrapped (a row wider than the terminal is cut at the right edge), and a table taller than the terminal is cut, with a final line saying how many lines are hidden.
 
 ### Filtering and sorting
 

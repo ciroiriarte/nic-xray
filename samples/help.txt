@@ -40,6 +40,7 @@ Options:
  -f, --filter-link TYPE
                      Show only interfaces with link up or down
  -s, --separator     Show │ column separators in table output; applies to CSV too
+                     -s takes the rest of its word as SEP: combine it last (-as, not -sa)
  -sSEP, --separator=SEP
                      Use SEP as column separator in table and CSV output
                      (escapes such as \t are interpreted: -s'\t' gives a tab)
@@ -50,8 +51,9 @@ Options:
  -w, --watch         Watch mode: refresh display continuously (default: 5s)
  -wSEC, --watch=SEC  Set refresh interval in seconds (1-3600)
                      Combines with --metrics: sampling duration = watch interval
-                     Table output only; requires a terminal. A table taller than
-                     the terminal is cut, with a note of the hidden lines
+                     Table output only; requires a terminal. Lines are not wrapped
+                     and a table taller than the terminal is cut, with a note
+                     of the hidden lines
  -m, --metrics       Sample interface traffic metrics (default: 30s)
  -mSEC, --metrics=SEC
                      Set sampling duration in seconds (1-3600); the value must be

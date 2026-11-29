@@ -267,39 +267,78 @@ assert_eq "no match: message on stderr" "No matching network interfaces found." 
 
 
 # --- Issue #35 ---
+# The CLI runs below must stop at option checks or the root check, never collect:
+# as root (sudo make test, the SLES CI container) they run as nobody instead
+cli() {  # cli <args...>: nic-xray.sh as an unprivileged user; stdout+stderr
+    if (( EUID == 0 )); then
+        setpriv --reuid=65534 --regid=65534 --clear-groups bash "$SCRIPT" "$@" 2>&1
+    else
+        bash "$SCRIPT" "$@" 2>&1
+    fi
+}
+CLI_OK=true
+if (( EUID == 0 )) && ! command -v setpriv &>/dev/null; then
+    CLI_OK=false; echo "⏭️  SKIP CLI tests: running as root without setpriv"
+fi
+if $CLI_OK; then
 # Leftover words are an error (getopt never attaches an optional value given apart)
-OUT=$(bash "$SCRIPT" --metrics 5 2>&1); RC=$?
+OUT=$(cli --metrics 5); RC=$?
 assert_eq "'--metrics 5' exits 1"              "1" "$RC"
 assert_eq "'--metrics 5' names the leftover"   "Unexpected argument: 5" "$(head -n1 <<< "$OUT")"
 assert_eq "'--metrics 5' hints the attached form" "1" "$(grep -c -- '--metrics=5 or -m5' <<< "$OUT")"
-OUT=$(bash "$SCRIPT" -a bogus 2>&1); RC=$?
+OUT=$(cli -a bogus); RC=$?
 assert_eq "a stray word exits 1"               "1" "$RC"
 
-# Every option has a short form; the short ones are parsed like the long ones
-# (an invalid value reaches the same validation, before the root check)
-OUT=$(bash "$SCRIPT" -O bogus 2>&1)
-assert_eq "-O is --output"      "Invalid output format: bogus. Choose from table, csv, json, dot, svg, or png." "$OUT"
-OUT=$(bash "$SCRIPT" -f sideways 2>&1)
-assert_eq "-f is --filter-link" "Invalid filter-link value: sideways. Choose 'up' or 'down'." "$OUT"
-OUT=$(bash "$SCRIPT" -c ring 2>&1)
-assert_eq "-c is --cluster"     "Invalid cluster mode: ring. Choose 'bond' or 'nic'." "$OUT"
-HELP=$(bash "$SCRIPT" --help)
-for OPT in lacp vlan bmac optics physical virtual all no-color filter-link separator group-bond \
-           cluster metrics watch output diagram-out version help; do
-    assert_eq "help lists a short form for --$OPT" "1" \
-        "$(grep -cE -- "^ -[A-Za-z][A-Z]*[, ].*--$OPT\b|^ -[A-Za-z], --$OPT\b" <<< "$HELP" | sed 's/^[1-9][0-9]*$/1/')"
-done
-LONGS=$(grep -oE -- '--long [^ ]+' "$SCRIPT" | head -n1 | cut -d' ' -f2 | tr ',' '\n' | tr -d ':')
-SHORTS=$(grep -oE -- 'getopt -o [^ ]+' "$SCRIPT" | head -n1 | cut -d' ' -f3 | tr -d ':')
-assert_eq "as many short options as long ones" "$(grep -c '' <<< "$LONGS")" "${#SHORTS}"
+# Short options reach the same validation as the long ones (before the root check)
+assert_eq "-O is --output"      "Invalid output format: bogus. Choose from table, csv, json, dot, svg, or png." "$(cli -O bogus)"
+assert_eq "-f is --filter-link" "Invalid filter-link value: sideways. Choose 'up' or 'down'." "$(cli -f sideways)"
+assert_eq "-c is --cluster"     "Invalid cluster mode: ring. Choose 'bond' or 'nic'." "$(cli -c ring)"
 
 # --diagram-out is reported, not silently dropped, where it does nothing
 for FMT in csv json dot; do
-    OUT=$(bash "$SCRIPT" -O "$FMT" -D "$TEST_TMP/x.png" 2>&1 >/dev/null)
+    OUT=$(cli -O "$FMT" -D "$TEST_TMP/x.png")
     assert_eq "--diagram-out warns with --output $FMT" "1" "$(grep -c -- "--diagram-out has no effect with --output $FMT" <<< "$OUT")"
+    assert_eq "--diagram-out with $FMT reaches the root check" "1" "$(grep -c 'must be run as root' <<< "$OUT")"
 done
-OUT=$(bash "$SCRIPT" -D "$TEST_TMP/x.png" 2>&1 >/dev/null)
+OUT=$(cli -D "$TEST_TMP/x.png")
 assert_eq "--diagram-out with table: no warning" "0" "$(grep -c -- '--diagram-out has no effect' <<< "$OUT")"
+assert_eq "--diagram-out with table reaches the root check" "1" "$(grep -c 'must be run as root' <<< "$OUT")"
+
+# -s takes the rest of its word: a one-letter separator that is an option letter warns
+assert_eq "-sa warns"         "1" "$(grep -c 'Separator "a" is also a short option letter' <<< "$(cli -sa)")"
+assert_eq "-as does not warn" "0" "$(grep -c 'is also a short option letter' <<< "$(cli -as)")"
+assert_eq "-s';' does not warn" "0" "$(grep -c 'is also a short option letter' <<< "$(cli "-s;")")"
+fi
+
+# What each short letter sets: the parsing part of the script (up to the leftover
+# check) is run with the arguments, then the flags are printed
+flags() {  # flags <args...> → "LACP VLAN BMAC OPTICS PHYSICAL VIRTUAL COLOR SORT CLUSTER FORMAT FILTER DIAGRAM"
+    { sed -n '1,/^# No positional arguments are accepted/p' "$SCRIPT"
+      # shellcheck disable=SC2016  # expanded by the child shell, not here
+      printf '%s\n' 'echo "$SHOW_LACP $SHOW_VLAN $SHOW_BMAC $SHOW_OPTICS $SHOW_PHYSICAL $SHOW_VIRTUAL $USE_COLOR $SORT_BY_BOND $CLUSTER_MODE $OUTPUT_FORMAT ${FILTER_LINK:-none} ${DIAGRAM_OUTPUT_FILE:-none}"'
+    } | bash -s -- "$@" 2>&1
+}
+DEF=$(flags)
+assert_eq "flags: defaults" "false false false false false false true false bond table none none" "$DEF"
+assert_eq "flags: -l"  "true false false false false false true false bond table none none" "$(flags -l)"
+assert_eq "flags: -t"  "false true false false false false true false bond table none none" "$(flags -t)"
+assert_eq "flags: -b"  "false false true false false false true false bond table none none" "$(flags -b)"
+assert_eq "flags: -a"  "true true true true true false true false bond table none none"    "$(flags -a)"
+assert_eq "flags: -n"  "false false false false false false false false bond table none none" "$(flags -n)"
+assert_eq "flags: -g"  "false false false false false false true true bond table none none"  "$(flags -g)"
+assert_eq "flags: -c nic -O json -f up -D d.png" "false false false false false false true false nic json up d.png" \
+    "$(flags -c nic -O json -f up -D d.png)"
+assert_eq "flags: combined -ltbng" "true true true false false false false true bond table none none" "$(flags -ltbng)"
+assert_eq "flags: long forms match" "$(flags -ltbng)" "$(flags --lacp --vlan --bmac --no-color --group-bond)"
+SHORT_OPTIONS=$(sed -n 's/^SHORT_OPTIONS="\(.*\)"$/\1/p' "$SCRIPT")
+LONGS=$(grep -oE -- '--long [^ ]+' "$SCRIPT" | head -n1 | cut -d' ' -f2 | tr ',' '\n')
+SHORT_LETTERS=${SHORT_OPTIONS//:/}
+assert_eq "as many short options as long ones" "$(grep -c '' <<< "$LONGS")" "${#SHORT_LETTERS}"
+HELP=$(bash "$SCRIPT" --help)
+while IFS= read -r OPT; do
+    OPT=${OPT%%:*}
+    assert_eq "help gives --$OPT a short form" "1" "$(grep -cE -- "^ -[A-Za-z], --$OPT([ =\[]|\$)" <<< "$HELP")"
+done <<< "$LONGS"
 
 # Bond MAC is the 802.3ad system MAC; other bond modes have none (N/A in the column)
 load_functions bond_system_mac
@@ -321,9 +360,11 @@ details actor lacp pdu:
     system mac address: 3c:ec:ef:00:00:01
 BOND
 assert_eq "bond system MAC (802.3ad)" "3c:ec:ef:00:00:01" "$(bond_system_mac "$BOND_FILE")"
+sed -i 's/^System MAC address: .*/System MAC address: 00:00:00:00:00:00/' "$BOND_FILE"
+assert_eq "bond system MAC all zeros → empty" "" "$(bond_system_mac "$BOND_FILE")"
 printf 'Bonding Mode: fault-tolerance (active-backup)\nPrimary Slave: None\n' > "$BOND_FILE"
 assert_eq "bond system MAC (active-backup) → empty" "" "$(bond_system_mac "$BOND_FILE")"
-assert_eq "bond system MAC (missing file) → empty"  "" "$(bond_system_mac "$TEST_TMP/nope")"
+assert_eq "bond system MAC (missing file) → empty"  "" "$(bond_system_mac "$TEST_TMP/nope" 2>&1)"
 grep -q 'BMAC="N/A"' <<< "$(sed -n '/bond_system_mac "\/proc/,+2p' "$SCRIPT")"
 assert_eq "an empty Bond MAC becomes N/A" "0" "$?"
 
@@ -332,19 +373,29 @@ load_functions watch_render
 WATCH_MIN_ROWS=$(sed -n 's/^WATCH_MIN_ROWS=\([0-9]*\).*/\1/p' "$SCRIPT")
 [[ -n "$WATCH_MIN_ROWS" ]] || { echo "❌ WATCH_MIN_ROWS not found in $SCRIPT"; exit 1; }
 # shellcheck disable=SC2329  # stubs called by watch_render
-render_output() { local I; for (( I = 1; I <= TABLE_LINES; I++ )); do printf 'row %d\n' "$I"; done; }
+render_output() { local I; for (( I = 1; I <= TABLE_LINES; I++ )); do printf 'row %d\n' "$I"; done; $DIAG_MSG && echo "Diagram saved to: x.png" >&2; return 0; }
 # shellcheck disable=SC2329
-tput() { [[ "$1" == lines ]] && printf '%s' "$TERM_ROWS"; }
-TABLE_LINES=30 TERM_ROWS=10; OUT=$(watch_render)
+term_rows() { printf '%s' "$TERM_ROWS"; }
+DIAG_MSG=false
+TABLE_LINES=30 TERM_ROWS=10; OUT=$(watch_render 2>/dev/null)
 assert_eq "watch: tall table uses ROWS-1 lines"    "9"  "$(grep -c '' <<< "$OUT")"
 assert_eq "watch: tall table keeps the top"        "row 1" "$(head -n1 <<< "$OUT")"
 assert_eq "watch: tall table notes hidden lines"   "⋯ 22 more line(s) hidden: enlarge the terminal or use --filter-link" "$(tail -n1 <<< "$OUT")"
-TABLE_LINES=9 TERM_ROWS=10; OUT=$(watch_render)
+TABLE_LINES=9 TERM_ROWS=10; OUT=$(watch_render 2>/dev/null)
 assert_eq "watch: table that fits is whole"        "9"  "$(grep -c '' <<< "$OUT")"
 assert_eq "watch: table that fits has no note"     "row 9" "$(tail -n1 <<< "$OUT")"
-TABLE_LINES=30 TERM_ROWS=""; OUT=$(watch_render)
+TABLE_LINES=30 TERM_ROWS=""; OUT=$(watch_render 2>/dev/null)
 assert_eq "watch: unknown height → never cut"      "30" "$(grep -c '' <<< "$OUT")"
-unset -f render_output tput
+TABLE_LINES=30 TERM_ROWS=2; OUT=$(watch_render 2>/dev/null)
+assert_eq "watch: 2-row terminal → only the note"  "⋯ 30 more line(s) hidden: enlarge the terminal or use --filter-link" "$OUT"
+TABLE_LINES=30 TERM_ROWS=3; OUT=$(watch_render 2>/dev/null)
+assert_eq "watch: 3-row terminal is cut too"       "2"  "$(grep -c '' <<< "$OUT")"
+DIAG_MSG=true TABLE_LINES=8 TERM_ROWS=10; OUT=$(watch_render 2>/dev/null)
+assert_eq "watch: diagram message follows the table" "Diagram saved to: x.png" "$(tail -n1 <<< "$OUT")"
+assert_eq "watch: diagram message counts in the budget" "9" "$(grep -c '' <<< "$OUT")"
+DIAG_MSG=true TABLE_LINES=9 TERM_ROWS=10; OUT=$(watch_render 2>/dev/null)
+assert_eq "watch: table + message over budget is cut" "9" "$(grep -c '' <<< "$OUT")"
+unset -f render_output term_rows
 
 echo
 if (( FAIL > 0 )); then

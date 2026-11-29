@@ -143,11 +143,13 @@ SHOW_VIRTUAL=false
 CLUSTER_MODE="bond"
 WATCH_MODE=false
 WATCH_INTERVAL=5
-WATCH_MIN_ROWS=3          # below this terminal height the table is never cut
+WATCH_MIN_ROWS=2          # smallest height that holds the hidden-lines note and the status line
 
 
 # Parse options using getopt
-if ! OPTIONS=$(getopt -o hvs::m::ow::pValtbnf:gc:D:O: --long help,version,lacp,vlan,bmac,optics,physical,virtual,separator::,group-bond,output:,no-color,all,filter-link:,diagram-out:,metrics::,watch::,cluster: -n "$0" -- "$@"); then
+SHORT_OPTIONS="hvs::m::ow::pValtbnf:gc:D:O:"
+SHORT_OPTION_LETTERS="${SHORT_OPTIONS//:/}"
+if ! OPTIONS=$(getopt -o "$SHORT_OPTIONS" --long help,version,lacp,vlan,bmac,optics,physical,virtual,separator::,group-bond,output:,no-color,all,filter-link:,diagram-out:,metrics::,watch::,cluster: -n "$0" -- "$@"); then
 	echo "Failed to parse options." >&2
 	exit 1
 fi
@@ -319,6 +321,7 @@ while true; do
 			echo -e " -f, --filter-link TYPE"
 			echo -e "                     Show only interfaces with link up or down"
 			echo -e " -s, --separator     Show │ column separators in table output; applies to CSV too"
+			echo -e "                     -s takes the rest of its word as SEP: combine it last (-as, not -sa)"
 			echo -e " -sSEP, --separator=SEP"
 			echo -e "                     Use SEP as column separator in table and CSV output"
 			echo -e "                     (escapes such as \\\\t are interpreted: -s'\\\\t' gives a tab)"
@@ -329,8 +332,9 @@ while true; do
 			echo -e " -w, --watch         Watch mode: refresh display continuously (default: 5s)"
 			echo -e " -wSEC, --watch=SEC  Set refresh interval in seconds (1-3600)"
 			echo -e "                     Combines with --metrics: sampling duration = watch interval"
-			echo -e "                     Table output only; requires a terminal. A table taller than"
-			echo -e "                     the terminal is cut, with a note of the hidden lines"
+			echo -e "                     Table output only; requires a terminal. Lines are not wrapped"
+			echo -e "                     and a table taller than the terminal is cut, with a note"
+			echo -e "                     of the hidden lines"
 			echo -e " -m, --metrics       Sample interface traffic metrics (default: 30s)"
 			echo -e " -mSEC, --metrics=SEC"
 			echo -e "                     Set sampling duration in seconds (1-3600); the value must be"
@@ -380,6 +384,10 @@ fi
 # --- Separator: escapes such as \t are interpreted once, here; afterwards the
 # value is plain text (fmt_escape keeps it literal inside printf formats)
 if [[ -n "$FIELD_SEP" ]]; then
+    # -s takes everything attached to it: '-sa' is the separator "a", not -s -a
+    if [[ ${#FIELD_SEP} -eq 1 && "$SHORT_OPTION_LETTERS" == *"$FIELD_SEP"* ]]; then
+        printf '⚠️  Separator "%s" is also a short option letter: -s takes the rest of its word as SEP (put -s last, or use -s -%s).\n' "$FIELD_SEP" "$FIELD_SEP" >&2
+    fi
     printf -v FIELD_SEP '%b' "$FIELD_SEP"
     # \0 or \c leave nothing to print: refuse rather than silently use the default gap
     if [[ -z "$FIELD_SEP" ]]; then
@@ -714,10 +722,12 @@ bond_slave_perm_mac() {
 # Bond MAC: the 802.3ad (LACP) system MAC of a bond, from a /proc/net/bonding/<bond> file
 # Args: $1=bonding file. Prints nothing when the bond has none (modes other than 802.3ad).
 bond_system_mac() {
-    local LINE
+    local LINE MAC_FOUND
     while IFS= read -r LINE; do
         if [[ "$LINE" =~ ^[[:space:]]*System\ MAC\ address:[[:space:]]*([0-9A-Fa-f:]+) ]]; then
-            printf '%s' "${BASH_REMATCH[1]}"
+            MAC_FOUND="${BASH_REMATCH[1]}"
+            # All zeros: no actor system set yet (slaves still enslaving), not a MAC
+            [[ "$MAC_FOUND" =~ ^[0:]+$ ]] || printf '%s' "$MAC_FOUND"
             return 0
         fi
     done 2>/dev/null < "$1"
@@ -3751,21 +3761,34 @@ if [[ "$OUTPUT_FORMAT" == "table" && -n "$DIAGRAM_OUTPUT_FILE" ]]; then
 fi
 }
 
+# Terminal height in rows, from the controlling terminal (stdout may be a pipe
+# here); falls back to tput, then prints nothing when unknown
+term_rows() {
+    local R _C
+    if { read -r R _C < <(stty size < /dev/tty); } 2>/dev/null && [[ "$R" =~ ^[0-9]+$ ]]; then
+        printf '%s' "$R"
+    else
+        tput lines 2>/dev/null
+    fi
+}
+
 # Watch mode: draw the table cut to the terminal height, keeping the last line free
 # for the sampling bar and the refresh countdown, which would otherwise overwrite
-# the bottom of a table taller than the screen. (Lines wider than the terminal
-# wrap and take more rows than counted; widen the terminal or drop columns.)
+# the bottom of a table taller than the screen. Line wrap is off in watch mode, so
+# a line is a row. Messages on stderr (the --diagram-out result) are captured
+# with the table and printed after it, inside the same budget.
 watch_render() {
-    local OUT ROWS HIDDEN
+    local OUT ROWS HIDDEN KEEP
     local -a LINES_OUT
-    OUT=$(render_output)
+    OUT=$(render_output 2>&1)
     mapfile -t LINES_OUT <<< "$OUT"
-    ROWS=$(tput lines 2>/dev/null) || ROWS=""
+    ROWS=$(term_rows)
     [[ "$ROWS" =~ ^[0-9]+$ ]] || ROWS=0
-    if (( ROWS > WATCH_MIN_ROWS && ${#LINES_OUT[@]} > ROWS - 1 )); then
+    if (( ROWS >= WATCH_MIN_ROWS && ${#LINES_OUT[@]} > ROWS - 1 )); then
         # Room for ROWS-2 table lines, the note, and the status line
-        HIDDEN=$(( ${#LINES_OUT[@]} - (ROWS - 2) ))
-        printf '%s\n' "${LINES_OUT[@]:0:ROWS-2}"
+        KEEP=$(( ROWS - 2 ))
+        HIDDEN=$(( ${#LINES_OUT[@]} - KEEP ))
+        (( KEEP > 0 )) && printf '%s\n' "${LINES_OUT[@]:0:KEEP}"
         printf '⋯ %d more line(s) hidden: enlarge the terminal or use --filter-link\n' "$HIDDEN"
     else
         printf '%s\n' "$OUT"
@@ -3776,8 +3799,11 @@ watch_render() {
 if $WATCH_MODE; then
     # Use alternate screen buffer for clean refresh
     tput smcup 2>/dev/null
-    # Leave the alternate screen however the script ends
-    trap 'tput rmcup 2>/dev/null' EXIT
+    # No line wrap: a row wider than the terminal is cut at the right edge, so each
+    # line takes exactly one screen row and watch_render's height budget holds
+    tput rmam 2>/dev/null
+    # Leave the alternate screen (and restore wrapping) however the script ends
+    trap 'tput smam 2>/dev/null; tput rmcup 2>/dev/null' EXIT
     trap 'exit 0' INT TERM
 
     while true; do
