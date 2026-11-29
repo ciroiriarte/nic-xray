@@ -64,25 +64,25 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
 | **Link** | Status | Up/down with color coding |
 | | Speed & duplex | Negotiated link speed, color-coded by tier |
 | **Bonding** | Bond membership | Parent bond device |
-| | Bond MAC (`--bmac`) | Bridge MAC address of the bond |
-| | LACP status (`--lacp`) | Aggregator ID and LACP partner MAC |
+| | Bond MAC (`-b`, `--bmac`) | The bond's 802.3ad (LACP) system MAC; `N/A` outside an 802.3ad bond |
+| | LACP status (`-l`, `--lacp`) | Aggregator ID and LACP partner MAC |
 | | MTU consistency | Checks member-to-master and member-to-member MTU mismatches |
 | **Switching** | LLDP peer | Connected switch name, port, and port description |
 | | Cisco ACI support | Automatic detection of ACI fabric switches via vendor TLVs |
-| | VLAN tagging (`--vlan`) | Tagged VLANs with PVID identification |
-| **Optics** (`--optics`) | SFP/QSFP type | Transceiver module identification |
+| | VLAN tagging (`-t`, `--vlan`) | Tagged VLANs with PVID identification |
+| **Optics** (`-o`, `--optics`) | SFP/QSFP type | Transceiver module identification |
 | | Tx/Rx power | Optical signal levels in dBm |
 | | Health status | OK / WARN / ALARM based on DOM thresholds |
 | | Multi-lane support | Per-channel diagnostics for QSFP+/QSFP28 |
 | | Lane variance | Flags outlier channels with >2 dB deviation |
-| **Physical** (`--physical`) | NUMA node | CPU/memory affinity for each NIC |
+| **Physical** (`-p`, `--physical`) | NUMA node | CPU/memory affinity for each NIC |
 | | PCI slot | Shared PCI slot groups multi-port NICs |
 | | NIC vendor/model | Hardware identification via `lspci` |
-| **Virtual** (`--virtual`) | Type | Virtual interface type (VLAN, bridge, tap/tun, VXLAN, GRE, WireGuard, ZeroTier, OvS) |
+| **Virtual** (`-V`, `--virtual`) | Type | Virtual interface type (VLAN, bridge, tap/tun, VXLAN, GRE, WireGuard, ZeroTier, OvS) |
 | | Parent | Logical parent interface (tree-indented with └─ prefix) |
 | | Encap | Encapsulation overhead in bytes |
 | | W (Warning) | MTU warning: ! (yellow FRAG <1500B), ✗ (red DROP <576B effective) |
-| **Metrics** (`--metrics`) | Throughput | Real-time Rx/Tx bitrate (bps/Kbps/Mbps/Gbps) |
+| **Metrics** (`-m`, `--metrics`) | Throughput | Real-time Rx/Tx bitrate (bps/Kbps/Mbps/Gbps) |
 | | Packets/s | Rx/Tx packet rates |
 | | Drops & errors | Rx/Tx drops, errors, and FIFO errors |
 | **Output** | Table | Dynamic column widths, optional separators |
@@ -92,8 +92,8 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
 | **Filtering** | Link filter | Show only up or down interfaces |
 | | Bond grouping | Sort and group rows by bond membership |
 | | Physical sorting | Sort by NUMA → PCI slot → interface (with `--physical`) |
-| | Diagram clustering | `--cluster bond` (default) or `--cluster nic` for DOT |
-| | Color control | Auto-detect TTY, `--no-color` override |
+| | Diagram clustering | `-c`/`--cluster bond` (default) or `--cluster nic` for DOT |
+| | Color control | Auto-detect TTY, `-n`/`--no-color` override |
 
 ## ⚙️ Requirements
 
@@ -415,10 +415,10 @@ sudo make uninstall-completion
 |---|---|
 | `nic-xray.sh <TAB>` or `nic-xray.sh -<TAB>` | All short and long options |
 | `nic-xray.sh --<TAB>` | All long options |
-| `--output <TAB>` / `--output=<TAB>` | `table` `csv` `json` `dot` `svg` `png` |
-| `--filter-link <TAB>` / `--filter-link=<TAB>` | `up` `down` |
-| `--cluster <TAB>` / `--cluster=<TAB>` | `bond` `nic` |
-| `--diagram-out <TAB>` / `--diagram-out=<TAB>` | Files and directories |
+| `-O`/`--output <TAB>`, `--output=<TAB>` | `table` `csv` `json` `dot` `svg` `png` |
+| `-f`/`--filter-link <TAB>`, `--filter-link=<TAB>` | `up` `down` |
+| `-c`/`--cluster <TAB>`, `--cluster=<TAB>` | `bond` `nic` |
+| `-D`/`--diagram-out <TAB>`, `--diagram-out=<TAB>` | Files and directories |
 | `--metrics=` / `--watch=` / `--separator=` | Nothing (type the seconds or separator yourself) |
 
 **🖥️ Examples** (captured output; `⇥` = TAB key):
@@ -448,7 +448,7 @@ $ nic-xray.sh --output svg --diagram-out topo⇥
 topology.png  topology.svg
 ```
 
-> ⚠️ **Optional values must be attached.** `--metrics`, `--watch` and `--separator` take an *optional* value, which must be written as `--metrics=5`, `-m5`, `--separator='|'` or `-s'|'`. A space-separated value (`--metrics 5`) is **not** read as the interval; it is treated as a separate, ignored argument. For that reason, after `--metrics ⇥` completion offers the option list again rather than a value.
+> ⚠️ **Optional values must be attached.** `--metrics`, `--watch` and `--separator` take an *optional* value, which must be written as `--metrics=5`, `-m5`, `--separator='|'` or `-s'|'`. A space-separated value (`--metrics 5`) is **not** read as the interval: the `5` is left over, and a leftover argument is an error that shows the attached form. For that reason, after `--metrics ⇥` completion offers the option list again rather than a value.
 
 #### lldpd service
 
@@ -469,6 +469,22 @@ sudo nic-xray.sh -h           # Display help
 sudo nic-xray.sh -v           # Display version
 ```
 
+Every option has a short form:
+
+| Short | Long | Short | Long |
+|---|---|---|---|
+| `-l` | `--lacp` | `-f` | `--filter-link up\|down` |
+| `-t` | `--vlan` | `-s` | `--separator[=SEP]` |
+| `-b` | `--bmac` | `-g` | `--group-bond` |
+| `-o` | `--optics` | `-c` | `--cluster bond\|nic` |
+| `-p` | `--physical` | `-m` | `--metrics[=SEC]` |
+| `-V` | `--virtual` | `-w` | `--watch[=SEC]` |
+| `-a` | `--all` | `-O` | `--output FORMAT` |
+| `-n` | `--no-color` | `-D` | `--diagram-out FILE` |
+| `-v` | `--version` | `-h` | `--help` |
+
+`-a`, `-n` and `-O` mean the same as in `nic-health.sh`. Words that are not options are an error. Short options combine (`-ltb`), but `-s` takes the rest of its word as the separator, so put it last: `-as`, not `-sa`; a one-letter separator that is also an option letter gets a warning.
+
 ### Optional columns
 
 ```bash
@@ -487,7 +503,11 @@ sudo nic-xray.sh --metrics             # Sample metrics over 30s (default)
 sudo nic-xray.sh --metrics=5           # Sample metrics over 5s
 sudo nic-xray.sh --metrics --output csv   # Metrics as raw numeric CSV columns
 sudo nic-xray.sh --metrics --output json  # Metrics as nested JSON object
+sudo nic-xray.sh --watch=10            # Refresh the table every 10s (Ctrl-C to quit)
+sudo nic-xray.sh -w10 -m               # Live view: metrics sampled over each 10s refresh
 ```
+
+In watch mode the last terminal line is kept for the sampling bar and the countdown. Lines are not wrapped (a row wider than the terminal is cut at the right edge), and a table taller than the terminal is cut, with a final line saying how many lines are hidden.
 
 ### Filtering and sorting
 
@@ -515,10 +535,13 @@ sudo nic-xray.sh --all --output json               # All columns as JSON
 sudo nic-xray.sh --output dot > topology.dot                             # DOT source
 sudo nic-xray.sh --output svg                                            # SVG diagram
 sudo nic-xray.sh --output png --diagram-out /tmp/network.png             # PNG with custom path
+sudo nic-xray.sh --diagram-out /tmp/network.png                          # Table, plus a PNG diagram
 sudo nic-xray.sh --cluster nic --output svg                              # Physical layout (NUMA/slot clusters)
 sudo nic-xray.sh --virtual --output dot > topology-virtual.dot           # Virtual iface topology DOT
 sudo nic-xray.sh --virtual --output png --diagram-out /tmp/virtual.png   # Virtual iface topology PNG
 ```
+
+`--diagram-out` only applies to `svg`, `png` and table output. With `csv`, `json` or `dot` no diagram file is written, and the option is ignored with a warning.
 
 ### Formatting
 
@@ -653,33 +676,31 @@ NUMA   PCI Slot      NIC Vendor          NIC Model                              
 
 ### CSV output
 
+The CSV samples come from a different lab host (Intel 82599ES, no bonds), captured with the current version; MAC addresses and switch names are obfuscated.
+
 ```
 $ sudo nic-xray.sh --output csv
-Device,Driver,Firmware,Interface,MAC Address,MTU,Link,Speed/Duplex,Parent Bond,Switch Name,Port Name,Port Descr
-0000:19:00.0,i40e,9.50 0x8000f25e 23.0.8,eno1np0,XX:XX:XX:XX:XX:01,9100,up,10000Mb/s (Full),bond0,switch-01.example.net,ifname xe-0/0/2,xe-0/0/2
-0000:19:00.1,i40e,9.50 0x8000f25e 23.0.8,eno2np1,XX:XX:XX:XX:XX:02,9100,up,10000Mb/s (Full),bond1,switch-01.example.net,ifname xe-0/0/3,xe-0/0/3
-0000:19:00.2,i40e,9.50 0x8000f25e 23.0.8,eno3np2,XX:XX:XX:XX:XX:03,1500,down,N/A (N/A),None,,,N/A
-...
+Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,Switch Name,Port Name,Port Descr
+"0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
+"0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","","","N/A"
 ```
 
 ### Optics CSV
 
 ```
 $ sudo nic-xray.sh --optics --output csv
-Device,Driver,Firmware,Interface,MAC Address,MTU,Link,Speed/Duplex,Parent Bond,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Switch Name,Port Name,Port Descr
-0000:19:00.0,i40e,9.50 0x8000f25e 23.0.8,eno1np0,XX:XX:XX:XX:XX:01,9100,up,10000Mb/s (Full),bond0,10GBASE-SR,DELL EMC,850nm,-2.37,OK,-2.97,OK,1,switch-01.example.net,ifname xe-0/0/2,xe-0/0/2
-0000:19:00.2,i40e,9.50 0x8000f25e 23.0.8,eno3np2,XX:XX:XX:XX:XX:03,1500,down,N/A (N/A),None,10GBASE-SR,DELL EMC,850nm,-2.44,OK,-26.78,ALARM,1,,,N/A
-...
+Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Switch Name,Port Name,Port Descr
+"0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","10GBASE-SR","AVAGO","850nm","-2.28","OK","-3.16","OK","1","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
+"0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","10GBASE-SR","AVAGO","850nm","-40.00","ALARM","-40.00","ALARM","1","","","N/A"
 ```
 
 ### CSV with metrics
 
 ```
 $ sudo nic-xray.sh --all --metrics=6 --output csv
-NUMA,PCI Slot,NIC Vendor,NIC Model,Device,Driver,Firmware,Interface,MAC Address,MTU,Link,Speed/Duplex,Parent Bond,Bond MAC,LACP Status,VLAN,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Rx Bits/s,Tx Bits/s,Rx Packets/s,Tx Packets/s,Rx Drops,Tx Drops,Rx Errors,Tx Errors,Rx FIFO Errors,Tx FIFO Errors,Sample Duration,Switch Name,Port Name,Port Descr
-0,Embedded,Intel Corporation,Ethernet Controller X710 for 10GbE SFP+,0000:19:00.0,i40e,9.50 0x8000f25e 23.0.8,eno1np0,XX:XX:XX:XX:XX:01,9100,up,10000Mb/s (Full),bond0,XX:XX:XX:XX:XX:01,AggID:1 Peer:AA:BB:CC:DD:EE:01,100;101;102;110;111,10GBASE-SR,DELL EMC,850nm,-2.37,OK,-2.97,OK,1,44944,57880,17,7,0,0,0,0,0,0,6,switch-01.example.net,ifname xe-0/0/2,xe-0/0/2
-0,PCIe Slot 3,Intel Corporation,Ethernet Controller XXV710 for 25GbE SFP28,0000:5e:00.1,i40e,9.50 0x8000f251 23.0.8,ens3f1np1,XX:XX:XX:XX:XX:06,9100,up,25000Mb/s (Full),bond3,XX:XX:XX:XX:XX:06,AggID:1 Peer:AA:BB:CC:DD:EE:04,502,25GBASE-SR,PRECISION,850nm,-2.79,OK,-2.50,OK,1,36044328,15249888,1664,1489,0,0,0,0,0,0,6,switch-01.example.net,ifname et-0/0/39,et-0/0/39
-...
+NUMA,PCI Slot,NIC Vendor,NIC Model,Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,Bond MAC,LACP Status,VLAN,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Rx bps,Tx bps,Rx pps,Tx pps,Rx Drops,Tx Drops,Rx Errors,Tx Errors,Rx FIFO Errors,Tx FIFO Errors,Sample Duration (s),Switch Name,Port Name,Port Descr
+"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","N/A","N/A","98;99;100;101;102;108;200;301;302;304","10GBASE-SR","AVAGO","850nm","-2.30","OK","-3.15","OK","1","35256","25416","32","26","0","0","0","0","0","0","6","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
+"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","N/A","N/A","N/A","10GBASE-SR","AVAGO","850nm","-40.00","ALARM","-33.01","ALARM","1","0","0","0","0","0","0","0","0","0","0","6","","","N/A"
 ```
 
 ### JSON output
@@ -1093,4 +1114,4 @@ Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for gui
 **Ciro Iriarte**
 
 - **Created**: 2025-06-05
-- **Updated**: 2026-11-27
+- **Updated**: 2026-11-29

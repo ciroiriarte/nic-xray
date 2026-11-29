@@ -10,25 +10,25 @@
 nic-xray \- detailed physical network interface diagnostics
 .SH SYNOPSIS
 .B nic-xray.sh
-.RI [ \-\-lacp ]
-.RI [ \-\-vlan ]
-.RI [ \-\-bmac ]
+.RI [ \-l | \-\-lacp ]
+.RI [ \-t | \-\-vlan ]
+.RI [ \-b | \-\-bmac ]
 .RI [ \-o | \-\-optics ]
 .RI [ \-p | \-\-physical ]
 .RI [ \-V | \-\-virtual ]
-.RI [ \-\-all ]
-.RI [ \-\-no\-color ]
-.RI [ \-\-filter\-link
+.RI [ \-a | \-\-all ]
+.RI [ \-n | \-\-no\-color ]
+.RI [ \-f | \-\-filter\-link
 .IR up | down ]
 .RI [ \-s [ SEP ]| \-\-separator [= SEP ]]
-.RI [ \-\-group\-bond ]
-.RI [ \-\-cluster
+.RI [ \-g | \-\-group\-bond ]
+.RI [ \-c | \-\-cluster
 .IR bond | nic ]
 .RI [ \-m [ SEC ]| \-\-metrics [= SEC ]]
 .RI [ \-w [ SEC ]| \-\-watch [= SEC ]]
-.RI [ \-\-output
+.RI [ \-O | \-\-output
 .IR FORMAT ]
-.RI [ \-\-diagram\-out
+.RI [ \-D | \-\-diagram\-out
 .IR FILE ]
 .RI [ \-v | \-\-version ]
 .RI [ \-h | \-\-help ]
@@ -63,8 +63,22 @@ bond groupings, and LACP status, making it easy to spot issues at a glance.
 Originally developed for OpenStack node deployments, it is suitable for any
 Linux environment.
 .SH OPTIONS
+Every option has a short and a long form. An optional value
+.RI ( SEC " of " \-\-metrics " and " \-\-watch ", " SEP " of " \-\-separator )
+must be attached to the option
+.RB ( \-\-metrics=5 " or " \-m5 ):
+given as a separate word it is left over, and leftover words are an error.
+Short options can be combined
+.RB ( \-ltb ),
+but
+.B \-s
+takes the rest of its word as
+.IR SEP :
+put it last
+.RB ( \-as ", not " \-sa ).
+A one\-letter separator that is also an option letter draws a warning.
 .TP
-.B \-\-lacp
+.BR \-l ", " \-\-lacp
 Show LACP Aggregator ID and Partner MAC for each bonded interface. Displays
 aggregation state: fully converged, partial, or pending.
 .IP
@@ -81,16 +95,20 @@ Bond members connected to the same switch have different LLDP PortAggregIDs,
 indicating they are wired to different LAG groups on that switch. Shown in red.
 .RE
 .TP
-.B \-\-vlan
+.BR \-t ", " \-\-vlan
 Show VLAN tagging information obtained from LLDP. Displays VLAN IDs with a
 .B [P]
 marker for the port VLAN ID (PVID).
 .TP
-.B \-\-bmac
-Show the bridge (bond) MAC address column. Displays the system MAC address
-reported by the bonding driver, or
+.BR \-b ", " \-\-bmac
+Show the Bond MAC column: the bond's 802.3ad (LACP) system MAC address, from the
+.B System MAC address
+line of
+.IR /proc/net/bonding/<bond> .
+Shows
 .B N/A
-for unbonded interfaces.
+for unbonded interfaces and for bonds in other modes (active\-backup,
+balance\-*), which have no system MAC.
 .TP
 .BR \-o ", " \-\-optics
 Show SFP/QSFP transceiver optical diagnostics. For each physical interface,
@@ -196,7 +214,7 @@ bond members or between a member and its master are marked in red with
 warning. The MTU column itself is color-coded: yellow for FRAG risk
 (effective < 1500B), red for DROP risk (effective < 576B).
 .TP
-.B \-\-all
+.BR \-a ", " \-\-all
 Enable all optional columns. Equivalent to specifying
 .BR \-\-lacp ,
 .BR \-\-vlan ,
@@ -206,11 +224,11 @@ and
 .B \-\-physical
 together.
 .TP
-.B \-\-no\-color
+.BR \-n ", " \-\-no\-color
 Disable color output. Colors are also automatically disabled when standard
 output is not a terminal (e.g., when piping to a file or another command).
 .TP
-.BI \-\-filter\-link " TYPE"
+.BR \-f ", " \-\-filter\-link " \fITYPE\fR"
 Show only interfaces whose link state matches
 .IR TYPE .
 Valid values are
@@ -238,12 +256,12 @@ one backslash); any other character, including
 and a backslash that does not start an escape, is printed as is.
 A separator that is empty once escapes are interpreted (\e0, \ec) is rejected.
 .TP
-.B \-\-group\-bond
+.BR \-g ", " \-\-group\-bond
 Sort rows by bond group, then by interface name within each group. Bonded
 interfaces are listed first (grouped by bond), followed by unbonded interfaces
 sorted alphabetically.
 .TP
-.BI \-\-cluster " MODE"
+.BR \-c ", " \-\-cluster " \fIMODE\fR"
 Set the diagram clustering mode for DOT/SVG/PNG output.
 .I MODE
 must be one of:
@@ -305,8 +323,14 @@ the metrics sampling duration is set to the watch interval (no additional
 sleep between iterations). Without
 .BR \-\-metrics ,
 a countdown timer is displayed between refreshes.
+.IP
+The last line of the terminal is kept for the sampling bar and the countdown.
+Lines are not wrapped (a row wider than the terminal is cut at the right edge),
+and a table taller than the terminal is cut, with a final line telling how many lines are
+hidden (enlarge the terminal, or narrow the rows with
+.BR \-\-filter\-link ).
 .TP
-.BI \-\-output " FORMAT"
+.BR \-O ", " \-\-output " \fIFORMAT\fR"
 Set the output format.
 .I FORMAT
 must be one of:
@@ -340,12 +364,12 @@ Same as
 but renders in PNG format.
 .RE
 .TP
-.BI \-\-diagram\-out " FILE"
+.BR \-D ", " \-\-diagram\-out " \fIFILE\fR"
 Set the output file path for diagram output.
 When used with
 .B \-\-output svg
 or
-.BR \-\-output png ,
+.BR "\-\-output png" ,
 saves the rendered diagram to
 .IR FILE .
 When used with the default table output, the normal table is printed to
@@ -359,6 +383,13 @@ from graphviz). A confirmation message is printed to standard error.
 Defaults to
 .IR /tmp/nic\-xray\-<hostname>.{svg,png}
 for svg/png formats.
+With
+.BR csv ,
+.B json
+or
+.B dot
+output no diagram file is written, so the option is ignored with a warning on
+standard error.
 .TP
 .BR \-v ", " \-\-version
 Display version information and exit.
@@ -906,7 +937,10 @@ A message goes to standard error; JSON output is then an empty array
 and CSV output only the header row, so both stay parseable.
 .TP
 .B 1
-Error: not running as root, missing required commands, invalid options, or a
+Error: not running as root, missing required commands, invalid options or a
+leftover argument (such as the 5 of
+.BR "\-\-metrics 5" ),
+or a
 requested diagram
 .RB ( \-\-output " svg|png, or " \-\-diagram\-out
 with table output) could not be rendered.

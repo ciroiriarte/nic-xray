@@ -8,19 +8,19 @@ _nic_xray() {
 	_init_completion -s || return
 
 	case "$prev" in
-		--output)
+		-O|--output)
 			mapfile -t COMPREPLY < <(compgen -W "table csv json dot svg png" -- "$cur")
 			return
 			;;
-		--filter-link)
+		-f|--filter-link)
 			mapfile -t COMPREPLY < <(compgen -W "up down" -- "$cur")
 			return
 			;;
-		--cluster)
+		-c|--cluster)
 			mapfile -t COMPREPLY < <(compgen -W "bond nic" -- "$cur")
 			return
 			;;
-		--diagram-out)
+		-D|--diagram-out)
 			_filedir
 			return
 			;;
@@ -42,16 +42,16 @@ _nic_xray() {
 			-o --optics
 			-p --physical
 			-V --virtual
-			--lacp
-			--vlan
-			--bmac
-			--all
-			--no-color
-			--group-bond
-			--cluster
-			--output
-			--filter-link
-			--diagram-out
+			-l --lacp
+			-t --vlan
+			-b --bmac
+			-a --all
+			-n --no-color
+			-g --group-bond
+			-c --cluster
+			-O --output
+			-f --filter-link
+			-D --diagram-out
 		"
 		mapfile -t COMPREPLY < <(compgen -W "$opts" -- "$cur")
 		return
