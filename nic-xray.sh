@@ -143,6 +143,8 @@ SHOW_VIRTUAL=false
 CLUSTER_MODE="bond"
 WATCH_MODE=false
 WATCH_INTERVAL=5
+DECAWM_OFF=$'\e[?7l'      # auto-wrap off/on (DEC private mode 7), for terminfo without rmam/smam
+DECAWM_ON=$'\e[?7h'
 WATCH_MIN_ROWS=2          # smallest height that holds the hidden-lines note and the status line
 
 
@@ -3761,6 +3763,16 @@ if [[ "$OUTPUT_FORMAT" == "table" && -n "$DIAGRAM_OUTPUT_FILE" ]]; then
 fi
 }
 
+# Line wrap on or off for watch mode: terminfo rmam/smam, or the DECAWM escape
+# where the entry lacks them (screen, tmux), which those terminals honour
+watch_wrap() {
+    if [[ "$1" == off ]]; then
+        tput rmam 2>/dev/null || printf '%s' "$DECAWM_OFF"
+    else
+        tput smam 2>/dev/null || printf '%s' "$DECAWM_ON"
+    fi
+}
+
 # Terminal height in rows, from the controlling terminal (stdout may be a pipe
 # here); falls back to tput, then prints nothing when unknown
 term_rows() {
@@ -3798,13 +3810,14 @@ watch_render() {
 # --- Main Flow ---
 if $WATCH_MODE; then
     # Use alternate screen buffer for clean refresh
+    # Restore wrapping and leave the alternate screen however the script ends;
+    # installed first, so a Ctrl-C during the setup below is restored too
+    trap 'watch_wrap on; tput rmcup 2>/dev/null' EXIT
+    trap 'exit 0' INT TERM
     tput smcup 2>/dev/null
     # No line wrap: a row wider than the terminal is cut at the right edge, so each
     # line takes exactly one screen row and watch_render's height budget holds
-    tput rmam 2>/dev/null
-    # Leave the alternate screen (and restore wrapping) however the script ends
-    trap 'tput smam 2>/dev/null; tput rmcup 2>/dev/null' EXIT
-    trap 'exit 0' INT TERM
+    watch_wrap off
 
     while true; do
         if ! collect_data; then

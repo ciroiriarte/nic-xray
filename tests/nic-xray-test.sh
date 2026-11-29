@@ -277,8 +277,9 @@ cli() {  # cli <args...>: nic-xray.sh as an unprivileged user; stdout+stderr
     fi
 }
 CLI_OK=true
-if (( EUID == 0 )) && ! command -v setpriv &>/dev/null; then
-    CLI_OK=false; echo "⏭️  SKIP CLI tests: running as root without setpriv"
+# A setpriv that cannot drop to nobody this way (BusyBox) is the same as none
+if (( EUID == 0 )) && ! setpriv --reuid=65534 --regid=65534 --clear-groups true &>/dev/null; then
+    CLI_OK=false; echo "⏭️  SKIP CLI tests: running as root without a usable setpriv"
 fi
 if $CLI_OK; then
 # Leftover words are an error (getopt never attaches an optional value given apart)
@@ -396,6 +397,27 @@ assert_eq "watch: diagram message counts in the budget" "9" "$(grep -c '' <<< "$
 DIAG_MSG=true TABLE_LINES=9 TERM_ROWS=10; OUT=$(watch_render 2>/dev/null)
 assert_eq "watch: table + message over budget is cut" "9" "$(grep -c '' <<< "$OUT")"
 unset -f render_output term_rows
+
+# Wrap control falls back to DECAWM where terminfo has no rmam/smam (screen, tmux)
+load_functions watch_wrap
+DECAWM_OFF=$(sed -n "s/^DECAWM_OFF=\$'\\\\e\\(.*\\)'.*/\\1/p" "$SCRIPT")
+DECAWM_ON=$(sed -n "s/^DECAWM_ON=\$'\\\\e\\(.*\\)'.*/\\1/p" "$SCRIPT")
+assert_eq "DECAWM constants found" "[?7l [?7h" "$DECAWM_OFF $DECAWM_ON"
+DECAWM_OFF=$'\e'"$DECAWM_OFF" DECAWM_ON=$'\e'"$DECAWM_ON"
+# shellcheck disable=SC2329
+tput() { return 1; }
+assert_eq "wrap off without rmam → DECAWM" $'\e[?7l' "$(watch_wrap off)"
+assert_eq "wrap on without smam → DECAWM"  $'\e[?7h' "$(watch_wrap on)"
+# shellcheck disable=SC2329
+tput() { printf 'TI:%s' "$1"; }
+assert_eq "wrap off with rmam → terminfo"  "TI:rmam" "$(watch_wrap off)"
+unset -f tput
+# The restore trap is installed before the terminal is changed
+# shellcheck disable=SC2016  # a sed address matching a literal $WATCH_MODE
+WATCH_SETUP=$(sed -n '/^if \$WATCH_MODE; then$/,/^    while true; do$/p' "$SCRIPT" | grep -nE "trap .*EXIT|tput smcup|watch_wrap off" | cut -d: -f2-)
+ORDER=""
+while read -r WORD _; do ORDER+="${ORDER:+ }$WORD"; done <<< "$WATCH_SETUP"
+assert_eq "watch: EXIT trap first, then smcup, then wrap off" "trap tput watch_wrap" "$ORDER"
 
 echo
 if (( FAIL > 0 )); then
