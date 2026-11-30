@@ -1454,6 +1454,122 @@ class TestOutputFiles(Phase5Base):
         with open(csv_in) as fh:
             self.assertEqual(fh.read(), legacy)
 
+    def test_output_never_replaces_a_sweep_file(self):
+        """#47: a sweep's files the report does not read (merged.csv, a host's .err, an earlier sweep's MANIFEST)
+        are refused like its inputs; a new file inside the sweep directory is still allowed."""
+        self.normal_site("SITE1")
+        sweep = os.path.join(self.root, "SITE1", "20261026T100000Z")
+        merged = os.path.join(sweep, "merged.csv")
+        err_file = os.path.join(sweep, "nodes", "acme-site1-stop1d-01.err")
+        for target, content in ((merged, "host,check_id\n"), (err_file, "# nic-xray (exit 0):\n")):
+            with open(target, "w") as fh:
+                fh.write(content)
+        other = os.path.join(self.tmp.name, "other")
+        old_sweep = write_sweep(other, "SITE9", "20261001T000000Z", [("acme-s9-stop1d-01", "ssh-fail", None, None)])
+        old_manifest = os.path.join(old_sweep, "MANIFEST.tsv")
+        new_node = os.path.join(sweep, "nodes", "not-yet.json")        # does not exist: still sweep data
+        for target in (merged, err_file, old_manifest, new_node):
+            before = None
+            if os.path.exists(target):
+                with open(target, "rb") as fh:
+                    before = fh.read()
+            rc, _, err = self.cli(sweep, "-o", target)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("is a file of the nic-sweep directory", err)
+            if before is None:
+                self.assertFalse(os.path.exists(target))
+            else:
+                with open(target, "rb") as fh:
+                    self.assertEqual(fh.read(), before)
+        # Symbolic links are resolved as the kernel does: 'link/..' is the link target's parent, a symlinked sweep
+        # directory or nodes/ is still that sweep, and so is a folder below nodes/
+        aliases = os.path.join(self.tmp.name, "aliases")
+        os.makedirs(aliases)
+        os.symlink(os.path.join(sweep, "nodes"), os.path.join(aliases, "to-nodes"))
+        os.symlink(sweep, os.path.join(aliases, "to-sweep"))
+        moved = write_sweep(other, "SITE8", "20261002T000000Z", [("acme-s8-stop1d-01", "ssh-fail", None, None)])
+        storage = os.path.join(self.tmp.name, "node-storage")
+        os.rename(os.path.join(moved, "nodes"), storage)
+        os.symlink(storage, os.path.join(moved, "nodes"))
+        os.makedirs(os.path.join(sweep, "nodes", "sub"))
+        for target in (os.path.join(aliases, "to-nodes", "..", "merged.csv"),
+                       os.path.join(aliases, "to-sweep", "merged.csv"),
+                       os.path.join(moved, "nodes", "acme-s8-stop1d-01.err"),
+                       os.path.join(sweep, "nodes", "sub", "x.md")):
+            with open(merged, "rb") as fh:
+                before = fh.read()
+            rc, _, err = self.cli(sweep, "-o", target)
+            self.assertEqual(rc, 1, f"{target}: {err}")
+            self.assertIn("is a file of the nic-sweep directory", err)
+            with open(merged, "rb") as fh:
+                self.assertEqual(fh.read(), before)
+        self.assertEqual(os.listdir(storage), [])
+        # Another link in an unread sweep that reaches its nodes/ storage is still that sweep's nodes/
+        os.symlink(storage, os.path.join(moved, "shortcut"))
+        rc, _, err = self.cli(sweep, "-o", os.path.join(moved, "shortcut", "acme-s8-stop1d-01.err"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is a file of the nic-sweep directory", err)
+        self.assertEqual(os.listdir(storage), [])
+        # The storage a read sweep's nodes/ links to is protected under its own path too
+        linked = write_sweep(other, "SITE7", "20261003T000000Z", [("acme-s7-stop1d-01", "ssh-fail", None, None)])
+        storage7 = os.path.join(self.tmp.name, "node-storage7")
+        os.rename(os.path.join(linked, "nodes"), storage7)
+        os.symlink(storage7, os.path.join(linked, "nodes"))
+        rc, _, err = self.cli(linked, "-o", os.path.join(storage7, "acme-s7-stop1d-01.err"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is a file of the nic-sweep directory", err)
+        self.assertEqual(os.listdir(storage7), [])
+        # A directory the kernel cannot traverse is not folded away: 'missing/../out' is refused, 'out' untouched
+        keep = os.path.join(self.tmp.name, "keep.md")
+        with open(keep, "w") as fh:
+            fh.write("keep\n")
+        rc, _, err = self.cli(sweep, "-o", os.path.join(self.tmp.name, "missing", "..", "keep.md"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("does not exist or is not writable", err)
+        with open(keep) as fh:
+            self.assertEqual(fh.read(), "keep\n")
+        # --ai-brief goes through the same check
+        rc, _, err = self.cli(sweep, "-o", os.path.join(self.tmp.name, "ok.md"), "-A", err_file)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is a file of the nic-sweep directory", err)
+        # A path that reads like nodes/.. but resolves outside the sweep is an ordinary output
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(os.path.join(outside, "deep"))
+        os.symlink(os.path.join(outside, "deep"), os.path.join(sweep, "nodes", "to-outside"))
+        rc, _, err = self.cli(sweep, "-o", os.path.join(sweep, "nodes", "to-outside", "..", "merged.csv"))
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isfile(os.path.join(outside, "merged.csv")))
+        # Without sweep.json the directory is not a sweep: merged.csv there is an ordinary output
+        plain = os.path.join(self.tmp.name, "plain")
+        os.makedirs(plain)
+        rc, _, err = self.cli(sweep, "-o", os.path.join(plain, "merged.csv"))
+        self.assertEqual(rc, 0, err)
+        report = os.path.join(sweep, "report.md")
+        rc, _, err = self.cli(sweep, "-o", report)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isfile(report))
+
+    def test_malformed_earlier_sweep_is_still_protected(self):
+        """#47: an earlier sweep opened for the LLDP lookback is protected even when its sweep.json is malformed."""
+        self.normal_site("SITE1")
+        sweep = os.path.join(self.root, "SITE1", "20261026T100000Z")
+        old = os.path.join(self.root, "SITE1", "20261025T100000Z")
+        os.makedirs(old)
+        with open(os.path.join(old, "sweep.json"), "w") as fh:
+            fh.write("{not json")
+        storage = os.path.join(self.tmp.name, "old-storage")
+        os.makedirs(storage)
+        os.symlink(storage, os.path.join(old, "nodes"))
+        # earlier_sweeps runs only for ports without an LLDP neighbour: call it directly
+        nr._INPUT_SWEEPS.clear()
+        self.addCleanup(nr._INPUT_SWEEPS.clear)
+        data = nr.SiteData("SITE1", "sweep", path=sweep, stamp="20261026T100000Z")
+        self.assertEqual(nr.earlier_sweeps(data, 30), [])               # unreadable: not used for the lookback
+        self.assertEqual(nr._sweep_of_file(os.path.join(storage, "h.err")), os.path.realpath(old))
+        with self.assertRaisesRegex(nr.InputError, "is a file of the nic-sweep directory"):
+            nr.write_outputs([(os.path.join(storage, "h.err"), "x")])
+        self.assertEqual(os.listdir(storage), [])
+
     def test_per_site_output_never_replaces_an_input(self):
         """#36: a derived --per-site path (FILE-SITE.ext) that is an input file is refused like -o itself."""
         self.normal_site("SITE1")
