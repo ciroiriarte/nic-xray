@@ -3,11 +3,14 @@ set -Eeuo pipefail
 
 usage() {
 	cat <<-'USAGE'
-Usage: build-offline-iso.sh --distro-id ID --obs-path OBS_PATH --package-manager apt|zypper|dnf --version VERSION [--arch ARCH] [--with-graphviz true|false] [--with-vendor-tools true|false]
+Usage: build-offline-iso.sh --distro-id ID --obs-path OBS_PATH --package-manager apt|zypper|dnf --version VERSION [--arch ARCH] [--with-graphviz true|false] [--with-vendor-tools true|false] [--require-version-match true|false]
 
 Build a self-contained offline installer ISO for nic-xray (and its companion nic-health) from the OBS package repo.
 --with-vendor-tools adds mstflint from the distribution mirror (open source; enables nic-health -l deep on ConnectX).
 Proprietary vendor tools (NVIDIA MFT, Broadcom niccli) are never included.
+--require-version-match (default true) fails the build when the nic-xray package
+the repo serves is not VERSION, so the ISO name never names another release;
+false only warns.
 USAGE
 }
 
@@ -18,6 +21,7 @@ VERSION=""
 ARCH="$(uname -m)"
 WITH_GRAPHVIZ="true"
 WITH_VENDOR_TOOLS="false"
+REQUIRE_VERSION_MATCH="true"
 VENDOR_TOOL_PKGS=(mstflint)
 
 while [[ $# -gt 0 ]]; do
@@ -29,6 +33,7 @@ while [[ $# -gt 0 ]]; do
 		--arch) ARCH="$2"; shift 2 ;;
 		--with-graphviz) WITH_GRAPHVIZ="$2"; shift 2 ;;
 		--with-vendor-tools) WITH_VENDOR_TOOLS="$2"; shift 2 ;;
+		--require-version-match) REQUIRE_VERSION_MATCH="$2"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
 		*) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
 	esac
@@ -38,7 +43,7 @@ if [[ -z "$DISTRO_ID" || -z "$OBS_PATH" || -z "$PACKAGE_MANAGER" || -z "$VERSION
 	usage >&2
 	exit 2
 fi
-for flag_value in "$WITH_GRAPHVIZ" "$WITH_VENDOR_TOOLS"; do
+for flag_value in "$WITH_GRAPHVIZ" "$WITH_VENDOR_TOOLS" "$REQUIRE_VERSION_MATCH"; do
 	if [[ "$flag_value" != "true" && "$flag_value" != "false" ]]; then
 		echo "Expected true or false, got: $flag_value" >&2
 		usage >&2
@@ -47,14 +52,19 @@ for flag_value in "$WITH_GRAPHVIZ" "$WITH_VENDOR_TOOLS"; do
 done
 
 OBS_BASE_URL="https://download.opensuse.org/repositories/home:/ciriarte:/network-tools/${OBS_PATH}"
-WORKDIR="${RUNNER_TEMP:-/tmp}/nic-xray-offline-${DISTRO_ID}"
+# The package whose version the ISO name carries
+MAIN_PKG="nic-xray"
+WORK_PARENT="${RUNNER_TEMP:-/tmp}"
+# Unique per run, so concurrent local builds for one distro do not clash
+WORKDIR="$(mktemp -d "$WORK_PARENT/nic-xray-offline-${DISTRO_ID}.XXXXXX")"
+trap 'rm -rf -- "$WORKDIR"' EXIT
 STAGING_DIR="$WORKDIR/staging"
 PKG_DIR="$STAGING_DIR/repo/packages"
 OUT_DIR="${GITHUB_WORKSPACE:-$PWD}/dist"
 ISO_NAME="nic-xray-${VERSION}-offline-${DISTRO_ID}-${ARCH}.iso"
 # The closure is built without recommends, so the optional tools nic-xray
 # recommends are listed explicitly and only when their flag asks for them
-INSTALL_PKGS=(nic-xray pciutils)
+INSTALL_PKGS=("$MAIN_PKG" pciutils)
 # Optional packages left out by their flag
 EXCLUDED_PKGS=()
 if [[ "$WITH_GRAPHVIZ" == "true" ]]; then
@@ -69,6 +79,7 @@ else
 fi
 
 log() { printf '::notice::%s\n' "$*"; }
+warn() { printf '::warning::%s\n' "$*"; }
 run_root() {
 	if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
 		"$@"
@@ -78,8 +89,60 @@ run_root() {
 }
 
 reset_workspace() {
-	rm -rf "$WORKDIR"
 	mkdir -p "$PKG_DIR" "$OUT_DIR"
+}
+
+# Upstream version of a package file: the Debian Version without epoch and
+# revision, or the RPM VERSION tag
+package_upstream_version() {
+	local file="$1" version=""
+	case "$file" in
+		*.deb)
+			version="$(dpkg-deb --field "$file" Version)"
+			version="${version#*:}"
+			version="${version%-*}"
+			;;
+		*.rpm)
+			version="$(rpm --query --package --nosignature --queryformat '%{VERSION}' "$file")"
+			;;
+	esac
+	printf '%s' "$version"
+}
+
+# The ISO name carries VERSION, so the bundled package must be that version.
+# OBS can still serve the previous build right after a release.
+check_package_version() {
+	local files=() file name actual
+	for file in "$PKG_DIR"/*.deb "$PKG_DIR"/*.rpm; do
+		[[ -f "$file" ]] || continue
+		case "$file" in
+			*.deb) name="$(dpkg-deb --field "$file" Package)" ;;
+			*.rpm) name="$(rpm --query --package --nosignature --queryformat '%{NAME}' "$file")" ;;
+		esac
+		if [[ "$name" == "$MAIN_PKG" ]]; then
+			files+=("$file")
+		fi
+	done
+	if [[ ${#files[@]} -ne 1 ]]; then
+		echo "Expected one $MAIN_PKG package in the bundle, found ${#files[@]}" >&2
+		exit 1
+	fi
+	actual="$(package_upstream_version "${files[0]}")"
+	# A failed query inside the substitution leaves it empty instead of exiting
+	if [[ -z "$actual" ]]; then
+		echo "Cannot read the $MAIN_PKG version from ${files[0]}" >&2
+		exit 1
+	fi
+	if [[ "$actual" == "$VERSION" ]]; then
+		log "Bundled $MAIN_PKG $actual matches the ISO version"
+		return 0
+	fi
+	local message="ISO version is $VERSION but the repository serves $MAIN_PKG $actual"
+	if [[ "$REQUIRE_VERSION_MATCH" == "true" ]]; then
+		echo "$message; wait for OBS to publish $VERSION and build again (--version $actual builds an ISO of the release OBS serves)" >&2
+		exit 1
+	fi
+	warn "$message"
 }
 
 write_common_files() {
@@ -241,6 +304,7 @@ APT
 	fi
 	apt-get download "${closure[@]}"
 	popd >/dev/null
+	check_package_version
 
 	pushd "$STAGING_DIR/repo" >/dev/null
 	dpkg-scanpackages packages /dev/null | tee Packages | gzip -9c > Packages.gz
@@ -298,6 +362,7 @@ build_zypper_repo() {
 		echo "No RPMs were downloaded" >&2
 		exit 1
 	fi
+	check_package_version
 	verify_rpm_bundle
 	createrepo_c "$STAGING_DIR/repo"
 	write_rpm_installer
@@ -324,6 +389,7 @@ build_dnf_repo() {
 		echo "No RPMs were downloaded" >&2
 		exit 1
 	fi
+	check_package_version
 	verify_rpm_bundle
 	createrepo_c "$STAGING_DIR/repo"
 	write_rpm_installer

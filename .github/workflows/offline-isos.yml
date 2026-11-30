@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version string to embed in ISO filenames (defaults to tag or nic-xray.sh SCRIPT_VERSION)
+        description: Version string to embed in ISO filenames, a leading v is dropped (defaults to tag or nic-xray.sh SCRIPT_VERSION)
         required: false
         type: string
       release_tag:
@@ -103,8 +103,14 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || '' }}
         run: |
           set -Eeuo pipefail
+          # A version the maintainer named (input or release tag) must match the
+          # bundled package. The SCRIPT_VERSION fallback (pull requests, or manual
+          # runs that name no version) may be ahead of what OBS serves, so a
+          # mismatch there only warns
+          strict="true"
           if [[ -n "${{ inputs.version || '' }}" ]]; then
             version="${{ inputs.version }}"
+            version="${version#v}"
           elif [[ -n "$RELEASE_TAG" ]]; then
             version="${RELEASE_TAG#v}"
           elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
@@ -113,6 +119,7 @@ jobs:
             version="${{ github.event.release.tag_name }}"
             version="${version#v}"
           else
+            strict="false"
             # Bash only: the Tumbleweed image ships no awk
             version_re='^SCRIPT_VERSION="([^"]+)"'
             while IFS= read -r line; do
@@ -123,6 +130,7 @@ jobs:
             done < nic-xray.sh
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "strict=$strict" >> "$GITHUB_OUTPUT"
 
       - name: Build offline ISO
         shell: bash
@@ -135,18 +143,33 @@ jobs:
             --arch '${{ matrix.arch }}' \
             --version '${{ steps.version.outputs.version }}' \
             --with-graphviz '${{ github.event_name != 'workflow_dispatch' || inputs.with_graphviz }}' \
-            --with-vendor-tools '${{ github.event_name == 'workflow_dispatch' && inputs.with_vendor_tools }}'
+            --with-vendor-tools '${{ github.event_name == 'workflow_dispatch' && inputs.with_vendor_tools }}' \
+            --require-version-match '${{ steps.version.outputs.strict }}'
 
       - name: Smoke-test the installer
         shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+          STRICT_VERSION: ${{ steps.version.outputs.strict }}
         run: |
           set -Eeuo pipefail
           # A mount path with a space exercises the installer's URL encoding
           mount_dir="$RUNNER_TEMP/iso mount"
           xorriso -osirrox on -indev dist/*.iso -extract / "$mount_dir"
           bash "$mount_dir/install.sh"
-          nic-xray --version
-          nic-health --version
+          # The installed tools must report the version the ISO name carries
+          for tool in nic-xray nic-health; do
+            reported="$("$tool" --version)"
+            echo "$reported"
+            if [[ "${reported##* }" != "$EXPECTED_VERSION" ]]; then
+              message="$tool reports ${reported##* }, the ISO name says $EXPECTED_VERSION"
+              if [[ "$STRICT_VERSION" == "true" ]]; then
+                echo "$message" >&2
+                exit 1
+              fi
+              echo "::warning::$message"
+            fi
+          done
           for repo_file in /etc/yum.repos.d/nic-xray-offline.repo /etc/zypp/repos.d/nic-xray-offline.repo; do
             if [[ -e "$repo_file" ]]; then
               echo "install.sh left $repo_file behind" >&2
