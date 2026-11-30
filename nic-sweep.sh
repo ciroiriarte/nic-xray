@@ -14,7 +14,7 @@
 # Requirements:
 #   - Runs as an unprivileged user on an operator or jump host
 #   - Requires: ssh, timeout, jq, sha256sum, getopt
-#   - On each host: nic-health (package) or --ship; sudo -n for that user; nic-xray optional
+#   - On each host: nic-health (package) or --ship; sudo -n unless the SSH user is root; nic-xray optional
 #
 # Change Log:
 #   - 2026-10-26: Phase 2 of docs/design/nic-sweep.md: inventory, parallel SSH, sweep layout,
@@ -99,6 +99,8 @@ RC_KILLED=137
 SUDO_DENIED_RE='a password is required|a terminal is required|Sorry, user .* (is not allowed to execute|may not run sudo)|is not in the sudoers file|nic-sweep: sudo not found'
 # The remote side stops a little before the local limit, so a dropped ssh leaves no long-running root process
 REMOTE_LIMIT_MARGIN=5
+# How a non-root SSH user runs the tools: never prompts (a host that would ask is sudo-fail)
+REMOTE_SUDO="sudo -n"
 # Remote tool names: packaged command first, then the script name (manual installs)
 HEALTH_TOOLS=("nic-health" "nic-health.sh")
 XRAY_TOOLS=("nic-xray" "nic-xray.sh")
@@ -153,7 +155,8 @@ usage() {
     echo -e " sweep per site under DIR/<site>/<UTC time>/: nodes/<host>.json (nic-health -O json,"
     echo -e " verbatim), nodes/<host>.xray.json (nic-xray --all, where installed), nodes/<host>.err,"
     echo -e " MANIFEST.tsv (status per host), merged.csv (all results plus collection metadata)"
-    echo -e " and sweep.json (how the sweep ran). Never prompts: ssh BatchMode and sudo -n only."
+    echo -e " and sweep.json (how the sweep ran). Never prompts: ssh BatchMode, and sudo -n unless"
+    echo -e " the SSH user is root (root runs the tools directly)."
     echo -e ""
     echo -e "Options:"
     echo -e " -f, --inventory FILE    Hosts to sweep, one per line: site,host,address[,user]"
@@ -174,6 +177,7 @@ usage() {
     echo -e "     --ship PATH         Send this local nic-health.sh to each host over ssh, run it from a"
     echo -e "                         temporary file and delete it (for hosts without the package)."
     echo -e "                         Needs sudo for 'bash /tmp/nic-health.*', which amounts to full root"
+    echo -e "                         (a root SSH user needs no sudo)"
     echo -e "     --accept-new-hostkeys  Trust unknown host keys on first contact"
     echo -e "                         (ssh StrictHostKeyChecking=accept-new; default: your ssh policy)"
     echo -e " -n, --no-color          Disable color (the progress bar shows whenever stderr is a terminal)"
@@ -366,17 +370,19 @@ build_remote_commands() {
     for T in "${XRAY_TOOLS[@]}"; do FIND_XRAY+="command -v $T || "; done
     LIMIT_H=$(( TIMEOUT > REMOTE_LIMIT_MARGIN ? TIMEOUT - REMOTE_LIMIT_MARGIN : 1 ))
     LIMIT_X=$(( XRAY_TIMEOUT - REMOTE_LIMIT_MARGIN ))
-    PREFIX="LC_ALL=C; export LC_ALL; command -v sudo >/dev/null 2>&1 || { echo 'nic-sweep: sudo not found' >&2; exit 1; }; "
+    # Root logins run the tools directly (many PVE/PBS hosts have no sudo); others need sudo -n.
+    # No id(1) counts as not root. \$S stays unquoted on the host: empty, or the words "sudo -n"
+    PREFIX="LC_ALL=C; export LC_ALL; S='$REMOTE_SUDO'; if [ \"\$(id -u 2>/dev/null)\" = 0 ]; then S=; else command -v sudo >/dev/null 2>&1 || { echo 'nic-sweep: sudo not found' >&2; exit 1; }; fi; "
     # remote_run LIMIT CMD...: CMD under timeout(1) when the host has it
     local RUN_H="if command -v timeout >/dev/null 2>&1; then exec timeout -k $KILL_AFTER $LIMIT_H"
     local RUN_X="if command -v timeout >/dev/null 2>&1; then exec timeout -k $KILL_AFTER $LIMIT_X"
     if [[ -n "$SHIP" ]]; then
         # Script arrives on stdin; written to a private temp file (mktemp: 0600, O_EXCL), removed on exit
-        REMOTE_HEALTH="${PREFIX}T=\$(mktemp /tmp/nic-health.XXXXXX) || exit 1; trap 'rm -f \"\$T\"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; cat > \"\$T\" || exit 1; if command -v timeout >/dev/null 2>&1; then timeout -k $KILL_AFTER $LIMIT_H sudo -n bash \"\$T\" $ARGS; else sudo -n bash \"\$T\" $ARGS; fi"
+        REMOTE_HEALTH="${PREFIX}T=\$(mktemp /tmp/nic-health.XXXXXX) || exit 1; trap 'rm -f \"\$T\"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; cat > \"\$T\" || exit 1; if command -v timeout >/dev/null 2>&1; then timeout -k $KILL_AFTER $LIMIT_H \$S bash \"\$T\" $ARGS; else \$S bash \"\$T\" $ARGS; fi"
     else
-        REMOTE_HEALTH="${PREFIX}T=\$(${FIND_HEALTH}exit $RC_MISSING) || exit $RC_MISSING; $RUN_H sudo -n \"\$T\" $ARGS; else exec sudo -n \"\$T\" $ARGS; fi"
+        REMOTE_HEALTH="${PREFIX}T=\$(${FIND_HEALTH}exit $RC_MISSING) || exit $RC_MISSING; $RUN_H \$S \"\$T\" $ARGS; else exec \$S \"\$T\" $ARGS; fi"
     fi
-    REMOTE_XRAY="${PREFIX}T=\$(${FIND_XRAY}exit $RC_MISSING) || exit $RC_MISSING; $RUN_X sudo -n \"\$T\" --all --output json; else exec sudo -n \"\$T\" --all --output json; fi"
+    REMOTE_XRAY="${PREFIX}T=\$(${FIND_XRAY}exit $RC_MISSING) || exit $RC_MISSING; $RUN_X \$S \"\$T\" --all --output json; else exec \$S \"\$T\" --all --output json; fi"
 }
 
 # --- Per-host collection ---

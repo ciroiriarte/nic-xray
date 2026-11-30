@@ -957,7 +957,7 @@ Bash completion: `completions/nic-health.bash` (installed with `make install-com
 
 `nic-sweep.sh` runs `nic-health` on every host of an inventory over SSH, in parallel, and collects `nic-xray` where it is installed. It runs on an operator or jump host as an unprivileged user.
 
-- 🔒 **Read-only and non-interactive.** It never installs or changes anything on the hosts. SSH runs with `BatchMode=yes` and the tools with `sudo -n`, so a host that would ask for a password is recorded as a failure instead of hanging the sweep.
+- 🔒 **Read-only and non-interactive.** It never installs or changes anything on the hosts. SSH runs with `BatchMode=yes` and the tools with `sudo -n` (directly when the SSH user is root), so a host that would ask for a password is recorded as a failure instead of hanging the sweep.
 - 🧾 **Comparable sweeps.** One directory per site and run, with the per-host JSON kept byte for byte and a `merged.csv` that always records how the data was collected (tool version, level, window, time, uptime, boot ID).
 - 🚦 **Exit codes:** `0` all OK, `1` WARN, `2` CRIT (never hidden by an unreachable host), `3` a host not collected, a sweep that could not be written completely (disk full), only UNKNOWN, or a usage error. Precedence: CRIT > not collected or not written > WARN > UNKNOWN > OK.
 
@@ -1001,7 +1001,7 @@ nic-sweep.sh -f inventory.csv -L 1440                      # with 24 h of link-f
 | `-l`, `--level LEVEL` / `-I`, `--interval SEC` | Passed to nic-health (default `deep`, `30`) |
 | `-L`, `--lookback MIN` | nic-health link-down look-back, 0–1440 minutes (default: not passed, nic-health's 60); `1440` covers 24 h |
 | `--no-xray` | Do not collect `nic-xray --all --output json` |
-| `--ship PATH` | Send a local `nic-health.sh` over SSH, run it from a temporary file, delete it. Needs sudo for `bash /tmp/nic-health.*`, effectively full root: prefer the package |
+| `--ship PATH` | Send a local `nic-health.sh` over SSH, run it from a temporary file, delete it. Needs sudo for `bash /tmp/nic-health.*` (unless the SSH user is root), effectively full root: prefer the package |
 | `--accept-new-hostkeys` | Trust unknown host keys on first contact |
 | `-n`, `--no-color` | Disable colors and the progress bar |
 | `-v`, `--version` / `-h`, `--help` | Version / usage |
@@ -1023,7 +1023,7 @@ Host status: `ok`, `ssh-fail`, `sudo-fail`, `tool-missing`, `timeout`, `bad-outp
 
 📸 **Sample:** [`samples/sweep/`](samples/sweep/) is a fictional two-site sweep (SITE1 and SITE2, six hosts, one unreachable) written by `nic-sweep.sh` 2.14.0 through a stub `ssh` that serves made-up nic-health and nic-xray output; for example [`SITE1/20261027T143057Z/sweep.json`](samples/sweep/SITE1/20261027T143057Z/sweep.json), [`MANIFEST.tsv`](samples/sweep/SITE2/20261027T143057Z/MANIFEST.tsv) and [`nodes/acme-s1-cmp1-01.json`](samples/sweep/SITE1/20261027T143057Z/nodes/acme-s1-cmp1-01.json). Full option list: [`samples/nic-sweep-help.txt`](samples/nic-sweep-help.txt).
 
-**Requirements (operator host):** Bash 4.4+, `ssh`, `timeout`, `jq`, `sha256sum`, `getopt` (`nic-xray-fleet` pulls in `jq` and the SSH client; the rest is part of the base system). **On each host:** `nic-health` (the `nic-xray` package, or `--ship`) and passwordless `sudo` for it; `nic-xray` optional (same package).
+**Requirements (operator host):** Bash 4.4+, `ssh`, `timeout`, `jq`, `sha256sum`, `getopt` (`nic-xray-fleet` pulls in `jq` and the SSH client; the rest is part of the base system). **On each host:** `nic-health` (the `nic-xray` package, or `--ship`) and passwordless `sudo` for it (none needed when the SSH user is root); `nic-xray` optional (same package).
 
 ## 📊 Fleet Reports (`nic-report.py`)
 

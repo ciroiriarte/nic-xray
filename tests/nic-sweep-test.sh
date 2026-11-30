@@ -118,21 +118,27 @@ build_remote_commands
 assert_eq "remote text starts with LC_ALL=C" "yes" "$([[ "$REMOTE_HEALTH" == 'LC_ALL=C; export LC_ALL; '* ]] && echo yes)"
 # shellcheck disable=SC2016
 assert_eq "remote health: packaged tool first, bounded by a remote timeout" "yes" \
-    "$([[ "$REMOTE_HEALTH" == *'command -v nic-health || command -v nic-health.sh || exit 127'*'exec timeout -k 10 325 sudo -n "$T" -O json -l deep -I 30'* ]] && echo yes)"
+    "$([[ "$REMOTE_HEALTH" == *'command -v nic-health || command -v nic-health.sh || exit 127'*'exec timeout -k 10 325 $S "$T" -O json -l deep -I 30'* ]] && echo yes)"
 # shellcheck disable=SC2016
-assert_eq "remote xray bounded" "yes" "$([[ "$REMOTE_XRAY" == *'exec timeout -k 10 115 sudo -n "$T" --all --output json'* ]] && echo yes)"
+assert_eq "remote xray bounded" "yes" "$([[ "$REMOTE_XRAY" == *'exec timeout -k 10 115 $S "$T" --all --output json'* ]] && echo yes)"
 
 # Run the remote text for real under a POSIX shell, with stub sudo/timeout/nic-health
 POSIX_SH=$(command -v dash || command -v sh)
-mkdir -p "$FIX/rbin" "$FIX/rbin-notool" "$FIX/rbin-nosudo"
+mkdir -p "$FIX/rbin" "$FIX/rbin-notool" "$FIX/rbin-nosudo" "$FIX/rbin-root"
 # shellcheck disable=SC2016  # stub scripts: literal text
 printf '#!/bin/sh\n[ "$1" = "-n" ] && shift\nexec "$@"\n' > "$FIX/rbin/sudo"
 printf '#!/bin/sh\nshift 3\nexec "$@"\n' > "$FIX/rbin/timeout"   # drop "-k N LIMIT"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\necho "{\\"verdict\\":\\"OK\\",\\"results\\":[],\\"args\\":\\"$*\\",\\"lc\\":\\"$LC_ALL\\"}"\n' > "$FIX/rbin/nic-health"
+printf '#!/bin/sh\necho 1000\n' > "$FIX/rbin/id"   # the tests may run as root: the uid is stubbed
 chmod +x "$FIX/rbin/"*
-cp "$FIX/rbin/sudo" "$FIX/rbin/timeout" "$FIX/rbin-notool/"
-cp "$FIX/rbin/nic-health" "$FIX/rbin-nosudo/"
+cp "$FIX/rbin/sudo" "$FIX/rbin/timeout" "$FIX/rbin/id" "$FIX/rbin-notool/"
+cp "$FIX/rbin/nic-health" "$FIX/rbin/id" "$FIX/rbin-nosudo/"
+# Root host without sudo (#50): a sudo stub that fails proves it is never called
+cp "$FIX/rbin/nic-health" "$FIX/rbin/timeout" "$FIX/rbin-root/"
+printf '#!/bin/sh\necho 0\n' > "$FIX/rbin-root/id"
+printf '#!/bin/sh\necho "sudo called" >&2\nexit 1\n' > "$FIX/rbin-root/sudo-should-not-run"
+chmod +x "$FIX/rbin-root/"*
 RPATH="$FIX/rbin:/usr/bin:/bin"
 OUT_R=$(PATH="$RPATH" "$POSIX_SH" -c "$REMOTE_HEALTH")
 assert_eq "remote health runs under $POSIX_SH with args and LC_ALL=C" "-O json -l deep -I 30 C" "$(jq -r '.args + " " + .lc' <<< "$OUT_R")"
@@ -141,6 +147,12 @@ assert_eq "remote health without the tool exits 127" "127" "$?"
 # PATH without any system directory: the remote text needs only shell builtins to reach the sudo check
 ERR_R=$(PATH="$FIX/rbin-nosudo" "$POSIX_SH" -c "$REMOTE_HEALTH" 2>&1 >/dev/null)
 assert_eq "remote health without sudo says so" "nic-sweep: sudo not found" "$ERR_R"
+OUT_R=$(PATH="$FIX/rbin-root" "$POSIX_SH" -c "$REMOTE_HEALTH" 2>&1)
+assert_eq "root without sudo runs nic-health directly" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"
+cp "$FIX/rbin-root/sudo-should-not-run" "$FIX/rbin-root/sudo"
+OUT_R=$(PATH="$FIX/rbin-root" "$POSIX_SH" -c "$REMOTE_HEALTH" 2>&1)
+assert_eq "root with sudo installed does not use it" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"
+rm -f "$FIX/rbin-root/sudo"
 
 SHIP="$SCRIPT"; build_remote_commands
 # shellcheck disable=SC2016
@@ -152,6 +164,11 @@ OUT_R=$(PATH="$RPATH" "$POSIX_SH" -c "$REMOTE_HEALTH" < "$FIX/shipme.sh"); RC_R=
 SHIPPED=$(jq -r .me <<< "$OUT_R")
 assert_eq "ship: shipped script ran and its exit code is kept" "WARN 1" "$(jq -r .verdict <<< "$OUT_R") $RC_R"
 assert_eq "ship: temp file removed afterwards" "no" "$([[ -e "$SHIPPED" ]] && echo yes || echo no)"
+# The failing sudo stub comes first in PATH: a system sudo must not hide a call to it
+cp "$FIX/rbin-root/sudo-should-not-run" "$FIX/rbin-root/sudo"
+OUT_R=$(PATH="$FIX/rbin-root:/usr/bin:/bin" "$POSIX_SH" -c "$REMOTE_HEALTH" < "$FIX/shipme.sh"); RC_R=$?
+rm -f "$FIX/rbin-root/sudo"
+assert_eq "ship as root runs the script without sudo" "WARN 1" "$(jq -r .verdict <<< "$OUT_R" 2>/dev/null) $RC_R"
 # shellcheck disable=SC2034
 SHIP=""
 
