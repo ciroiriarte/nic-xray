@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version string to embed in ISO filenames (defaults to tag or nic-xray.sh SCRIPT_VERSION)
+        description: Version string to embed in ISO filenames, a leading v is dropped (defaults to tag or nic-xray.sh SCRIPT_VERSION)
         required: false
         type: string
       release_tag:
@@ -104,11 +104,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           # A version the maintainer named (input or release tag) must match the
-          # bundled package; the SCRIPT_VERSION fallback on pull requests may be
-          # ahead of what OBS serves, so a mismatch there only warns
+          # bundled package. The SCRIPT_VERSION fallback (pull requests, or manual
+          # runs that name no version) may be ahead of what OBS serves, so a
+          # mismatch there only warns
           strict="true"
           if [[ -n "${{ inputs.version || '' }}" ]]; then
             version="${{ inputs.version }}"
+            version="${version#v}"
           elif [[ -n "$RELEASE_TAG" ]]; then
             version="${RELEASE_TAG#v}"
           elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then

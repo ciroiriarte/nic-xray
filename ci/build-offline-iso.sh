@@ -128,13 +128,18 @@ check_package_version() {
 		exit 1
 	fi
 	actual="$(package_upstream_version "${files[0]}")"
+	# A failed query inside the substitution leaves it empty instead of exiting
+	if [[ -z "$actual" ]]; then
+		echo "Cannot read the $MAIN_PKG version from ${files[0]}" >&2
+		exit 1
+	fi
 	if [[ "$actual" == "$VERSION" ]]; then
 		log "Bundled $MAIN_PKG $actual matches the ISO version"
 		return 0
 	fi
 	local message="ISO version is $VERSION but the repository serves $MAIN_PKG $actual"
 	if [[ "$REQUIRE_VERSION_MATCH" == "true" ]]; then
-		echo "$message; wait for OBS to publish $VERSION, or pass --version $actual" >&2
+		echo "$message; wait for OBS to publish $VERSION and build again (--version $actual builds an ISO of the release OBS serves)" >&2
 		exit 1
 	fi
 	warn "$message"
