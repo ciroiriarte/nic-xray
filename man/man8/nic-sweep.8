@@ -161,9 +161,9 @@ Send this local
 .B nic-health.sh
 to each host over the SSH connection, write it to a private temporary file under
 .BR /tmp ,
-run it with
+run it (with
 .B sudo \-n
-and delete it on exit (also on HUP, INT or TERM). For hosts without the package.
+unless the SSH user is root) and delete it on exit (also on HUP, INT or TERM). For hosts without the package.
 An SSH user other than root needs sudo rights for
 .BR "bash /tmp/nic-health.*" ,
 which amounts to unrestricted root; prefer the package where that is not

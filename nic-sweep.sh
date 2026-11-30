@@ -103,7 +103,8 @@ REMOTE_LIMIT_MARGIN=5
 # One word each: zsh login shells do not split an unquoted "sudo -n"
 REMOTE_SUDO="sudo"
 REMOTE_SUDO_OPT="-n"
-# How root runs them: a plain exec, so the command stays an external program for timeout(1)
+# How root runs them: a command word that is never empty (only the empty option relies on
+# being dropped); env execs the tool, so timeout(1) signals reach it directly
 REMOTE_DIRECT="env"
 # Remote tool names: packaged command first, then the script name (manual installs)
 HEALTH_TOOLS=("nic-health" "nic-health.sh")

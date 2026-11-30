@@ -137,9 +137,10 @@ cp "$FIX/rbin/nic-health" "$FIX/rbin/id" "$FIX/rbin-nosudo/"
 # Root host without sudo (#50): a sudo stub that fails proves it is never called
 cp "$FIX/rbin/nic-health" "$FIX/rbin/timeout" "$FIX/rbin-root/"
 printf '#!/bin/sh\necho 0\n' > "$FIX/rbin-root/id"
-ln -s "$(command -v env)" "$FIX/rbin-root/env"   # root runs the tool through env(1)
 printf '#!/bin/sh\necho "sudo called" >&2\nexit 1\n' > "$FIX/rbin-root/sudo-should-not-run"
 chmod +x "$FIX/rbin-root/"*
+# Linked after chmod: chmod would follow the link to the system's env
+ln -s "$(command -v env)" "$FIX/rbin-root/env"   # root runs the tool through env(1)
 RPATH="$FIX/rbin:/usr/bin:/bin"
 OUT_R=$(PATH="$RPATH" "$POSIX_SH" -c "$REMOTE_HEALTH")
 assert_eq "remote health runs under $POSIX_SH with args and LC_ALL=C" "-O json -l deep -I 30 C" "$(jq -r '.args + " " + .lc' <<< "$OUT_R")"
@@ -155,10 +156,18 @@ OUT_R=$(PATH="$FIX/rbin-root" "$POSIX_SH" -c "$REMOTE_HEALTH" 2>&1)
 assert_eq "root with sudo installed does not use it" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"
 rm -f "$FIX/rbin-root/sudo"
 # Every login shell at hand runs the text the same way: zsh does not split unquoted parameters, so
-# "sudo -n" must never travel in one variable (#50)
+# "sudo -n" must never travel in one variable (#50). NIC_SWEEP_TEST_ALL_SHELLS=1 (CI) makes a
+# missing shell a failure instead of a skip
 for RSH in dash zsh ksh mksh bash "busybox sh"; do
     # Absolute path: the shell is looked up in the stub PATH given to it otherwise
-    RSH_BIN=$(command -v "${RSH%% *}") || continue
+    if ! RSH_BIN=$(command -v "${RSH%% *}"); then
+        if [[ "${NIC_SWEEP_TEST_ALL_SHELLS:-}" == 1 ]]; then
+            (( ++FAIL )); echo "❌ login shell $RSH not installed (NIC_SWEEP_TEST_ALL_SHELLS=1)"
+        else
+            echo "⏭️  SKIP remote text under $RSH: not installed"
+        fi
+        continue
+    fi
     RSH_ARGV=("$RSH_BIN"); [[ "$RSH" == *" "* ]] && RSH_ARGV+=("${RSH#* }")
     OUT_R=$(PATH="$RPATH" "${RSH_ARGV[@]}" -c "$REMOTE_HEALTH" 2>&1)
     assert_eq "non-root via sudo -n under $RSH" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"

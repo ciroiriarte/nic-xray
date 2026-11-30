@@ -81,6 +81,7 @@ Doing that in Bash means re-implementing a CSV parser and floating-point statist
 ```
 inventory.csv ──▶ nic-sweep.sh ──ssh──▶ host: sudo -n nic-health -O json -l deep -I 30
                       │                       (when installed) sudo -n nic-xray --all --output json
+                      │                       (root: the same without sudo -n)
                       ▼
                sweeps/<site>/<UTC>/      ◀── contract (§5.4)
                       │
@@ -140,7 +141,7 @@ A missing `--inventory` prints the usage message (`CLAUDE.md` §3).
 
 1. `ssh -o BatchMode=yes -o ConnectTimeout=10 [-J jump] user@address`. Never prompts.
 2. Remote command, fixed and quoted (no remote `eval`):
-   `sudo -n nic-health -O json -l <level> -I <interval> [-L <lookback>]`; with `--ship`, the shipped path instead, removed on exit. When the SSH user is root (`id -u` is 0) the tool runs without sudo (through `env`, so `timeout(1)` still runs an external program); sudo and its option are separate one-word variables because zsh login shells do not split an unquoted `sudo -n`.
+   `sudo -n nic-health -O json -l <level> -I <interval> [-L <lookback>]`; with `--ship`, the shipped path instead, removed on exit. When the SSH user is root (`id -u` is 0) the tool runs without sudo (through `env`: a command word that is never empty, which execs the tool so `timeout(1)` signals reach it); sudo and its option are separate one-word variables because zsh login shells do not split an unquoted `sudo -n`.
 3. stdout → `nodes/<host>.json`, stderr → `nodes/<host>.err`; host, address, status, exit code, duration, nic-xray status and verdict → `MANIFEST.tsv`.
 4. Classify each host: `ok` (JSON parsed; any verdict), `ssh-fail`, `sudo-fail` (`sudo -n` refused or sudo missing; an SSH user that is root runs the tools without sudo), `tool-missing`, `timeout`, `bad-output` (not valid JSON). JSON validity is strict: `jq` checks the shape, plus a separate check for bare non-finite numbers (`inf`, `-inf`, `nan`), which JSON forbids but `jq` (1.6 and 1.7) accepts. `nic-xray` < 2.13.0 writes `-inf` for optics without light (#24): such output is kept, marked `failed`, and noted in `.err`. `jq` 1.6 also exits 0 on empty input with `-e`, so output must be non-empty. The `nic-health` `schema_version` is not checked: 1 and 2 (typed `metrics`, §7 P2) are both collected as they are, and `merged.csv` keeps its columns (metrics are JSON only); a non-finite number inside `metrics` is `bad-output` like anywhere else.
 5. A progress bar on stderr whenever stderr is a terminal (`CLAUDE.md` §3), as in `nic-health.sh`: also with stdout redirected to a log or with `-n` (which only turns color off).
