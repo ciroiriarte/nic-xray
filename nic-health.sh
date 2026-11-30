@@ -1406,21 +1406,29 @@ mlx5_rule_severities() {
     printf '%s' "$OUT"
 }
 
-# Hint prefix when PHY errors grow on a fast link running without FEC (read only on a finding)
-fec_off_hint() {
-    local IFACE="$1" SPEED OUT MODE OFF
-    SPEED=$(read_attr "$SYSFS_NET/$IFACE/speed") || SPEED=""
-    [[ "$SPEED" =~ ^[0-9]+$ ]] || return 0
-    (( SPEED >= FEC_EXPECTED_MIN_SPEED )) || return 0
-    OUT=$(LC_ALL=C ethtool --show-fec "$IFACE" 2>/dev/null) || return 0
+# Active FEC mode of a port as ethtool names it, when it is one of FEC_OFF_MODES; nothing when
+# FEC is on or the mode is unknown
+# Args: iface
+active_fec_off() {
+    local OUT MODE OFF
+    OUT=$(LC_ALL=C ethtool --show-fec "$1" 2>/dev/null) || return 0
     [[ "$OUT" =~ Active\ FEC\ encoding:[[:space:]]*([^$'\n']*) ]] || return 0
     MODE="${BASH_REMATCH[1]%"${BASH_REMATCH[1]##*[![:space:]]}"}"
     for OFF in "${FEC_OFF_MODES[@]}"; do
-        if [[ "$MODE" == "$OFF" ]]; then
-            printf 'Active FEC is %s at %d Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. ' "$MODE" "$SPEED"
-            return 0
-        fi
+        [[ "$MODE" == "$OFF" ]] && { printf '%s' "$MODE"; return 0; }
     done
+    return 0
+}
+
+# Hint prefix when PHY errors grow on a fast link running without FEC (read only on a finding)
+fec_off_hint() {
+    local IFACE="$1" SPEED MODE
+    SPEED=$(read_attr "$SYSFS_NET/$IFACE/speed") || SPEED=""
+    [[ "$SPEED" =~ ^[0-9]+$ ]] || return 0
+    (( SPEED >= FEC_EXPECTED_MIN_SPEED )) || return 0
+    MODE=$(active_fec_off "$IFACE")
+    [[ -n "$MODE" ]] || return 0
+    printf 'Active FEC is %s at %d Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. ' "$MODE" "$SPEED"
 }
 
 # Instantaneous PCIe stall gauges at T1, as evidence text
@@ -1468,7 +1476,7 @@ window_line_bits() {
 # (uses the caller's SEV, EVIDENCE and METRICS through dynamic scoping)
 mlx5_ber_eval() {
     local IFACE="$1" CORR BITS NAME TOTAL=0 MAX=0 MAX_LANE="" LANES=0 RC ACTIVE REL="=" JUDGE=true SPEED BER
-    local BKEY="ets|$IFACE|$MLX5_BITS_COUNTER" CKEY="ets|$IFACE|$MLX5_CORRECTED_COUNTER"
+    local BKEY="ets|$IFACE|$MLX5_BITS_COUNTER" CKEY="ets|$IFACE|$MLX5_CORRECTED_COUNTER" FEC_OFF
     (( INTERVAL > 0 )) || return 0
 
     ACTIVE=$(port_active_lanes "$IFACE")
@@ -1492,7 +1500,14 @@ mlx5_ber_eval() {
     else
         RC=0; delta "$BKEY" || RC=$?; (( RC == 0 )) && BITS=$DELTA || BITS=""
     fi
-    if [[ -n "$CORR" && -n "$BITS" ]] && (( BITS > 0 )); then
+    # Without FEC nothing is corrected: the counter stays 0 and a BER from it would read as a
+    # clean link (#51). Reported as not available, with no pre_fec_ber metrics and no judgement
+    FEC_OFF=""
+    [[ -n "$CORR" && -n "$BITS" ]] && FEC_OFF=$(active_fec_off "$IFACE")
+    if [[ -n "$FEC_OFF" ]]; then
+        BER_VALUE="pre-FEC BER n/a (FEC $FEC_OFF)"
+        EVIDENCE+="; active FEC $FEC_OFF: nothing is corrected, so pre-FEC BER is not computed"
+    elif [[ -n "$CORR" && -n "$BITS" ]] && (( BITS > 0 )); then
         BER=$(fmt_sci "$CORR" "$BITS")
         BER_VALUE="pre-FEC BER$REL$BER"
         metric_sci pre_fec_ber "$BER"

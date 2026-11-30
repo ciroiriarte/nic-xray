@@ -617,6 +617,20 @@ ets_write eth0 rx_bits_phy=0
 snap_pair grow3
 check_mlx5_port 0
 assert_eq "FEC Off at 25G hint" "Active FEC is Off at 25000 Mb/s:" "$(mlx5_rec REC_HINT mlx5.phy.errors eth0 | cut -d' ' -f1-7)"
+# FEC off (#51): no pre-FEC BER from a counter that cannot move, no typed BER, CRIT kept
+assert_eq "FEC Off: BER not available" "rx_symbol_err_phy=+1 pre-FEC BER n/a (FEC Off)" "$(mlx5_rec REC_VALUE mlx5.phy.errors eth0)"
+assert_eq "FEC Off: symbol errors still CRIT" "CRIT" "$(sev_of mlx5.phy.errors eth0)"
+assert_eq "FEC Off: no pre_fec_ber metrics" "no" "$([[ "$(metrics_of mlx5.phy.errors eth0)" == *pre_fec_ber* ]] && echo yes || echo no)"
+assert_eq "FEC Off: evidence says why" "yes" "$([[ "$(mlx5_rec REC_EVIDENCE mlx5.phy.errors eth0)" == *"active FEC Off: nothing is corrected, so pre-FEC BER is not computed"* ]] && echo yes)"
+# Estimated BER (no rx_bits_phy, as on ConnectX-6 Lx) with FEC off and a clean window: OK, not BER~0
+reset_results
+ets_write eth0 rx_corrected_bits_phy=0 rx_symbol_err_phy=0
+quiet() { ets_write eth0 rx_corrected_bits_phy=0 rx_symbol_err_phy=0; }
+snap_pair quiet
+check_mlx5_port 0
+assert_eq "FEC Off, estimated: OK" "OK" "$(sev_of mlx5.phy.errors eth0)"
+assert_eq "FEC Off, estimated: no BER~0" "pre-FEC BER n/a (FEC Off)" "$(mlx5_rec REC_VALUE mlx5.phy.errors eth0)"
+assert_eq "FEC Off, estimated: no pre_fec_ber metrics" "no" "$([[ "$(metrics_of mlx5.phy.errors eth0)" == *pre_fec_ber* ]] && echo yes || echo no)"
 printf 'FEC parameters for eth0:\nActive FEC encoding: RS\n' > "$FIX/fec_eth0"
 reset_results
 ets_write eth0 rx_bits_phy=0
