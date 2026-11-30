@@ -422,6 +422,27 @@ ORDER=""
 while read -r WORD _; do ORDER+="${ORDER:+ }$WORD"; done <<< "$WATCH_SETUP"
 assert_eq "watch: EXIT trap first, then smcup, then wrap off" "trap tput watch_wrap" "$ORDER"
 
+# --- Issue #49: SFP type of multi-standard modules follows BR Nominal / link speed ---
+load_functions sfp_type_label sfp_type_speed_g normalize_sfp_type
+AOC_TYPE="Extended: 100G AOC or 25GAUI C2M AOC with worst BER of 5x10^(-5)"
+nsfp() { local OPTICS_TYPE=""; normalize_sfp_type "$@"; printf '%s' "$OPTICS_TYPE"; }
+assert_eq "25G AOC by BR Nominal"          "25GAOC"  "$(nsfp "$AOC_TYPE" "25750MBd" "25000Mb/s")"
+assert_eq "25G AOC by link speed (no BR)"  "25GAOC"  "$(nsfp "$AOC_TYPE" "" "25000Mb/s")"
+assert_eq "100G AOC by BR Nominal"         "100GAOC" "$(nsfp "$AOC_TYPE" "103125MBd" "100000Mb/s")"
+assert_eq "25G ACC wording shortened"      "25GACC"  "$(nsfp "Extended: 100G ACC or 25GAUI C2M ACC with worst BER of 10^(-12)" "25780MBd" "")"
+assert_eq "SR4/SR pick by BR (unchanged)"  "25GBASE-SR" "$(nsfp "Extended: 100GBASE-SR4 or 25GBASE-SR" "25750MBd" "")"
+assert_eq "single type kept"               "ACTIVECABLE" "$(nsfp "Active Cable" "10300MBd" "10000Mb/s")"
+assert_eq "no speed match: first standard" "100GAOC" "$(nsfp "$AOC_TYPE" "" "")"
+assert_eq "speed class of 25GBASE-SR"      "25"  "$(sfp_type_speed_g 25GBASE-SR)"
+assert_eq "no speed class in 1000BASE-SX"  ""    "$(sfp_type_speed_g 1000BASE-SX)"
+# Both ethtool spellings of the nominal bit rate are read (6.x dropped the comma)
+BAUD_AWK=$(sed -n "s/^    OPTICS_BAUD=\$(echo \"\$ETH_M\" | awk -F' \*: \*' '\(.*\)')\$/\1/p" "$SCRIPT")
+assert_eq "BR Nominal awk program found" "yes" "$([[ -n "$BAUD_AWK" ]] && echo yes)"
+if $HAVE_AWK; then
+    assert_eq "BR Nominal (ethtool 6.x)" "25750MBd" "$(printf '\tBR Nominal                                : 25750MBd\n\tBR margin max : 0%%\n' | awk -F' *: *' "$BAUD_AWK")"
+    assert_eq "BR, Nominal (older)"      "10300MBd" "$(printf '\tBR, Nominal                               : 10300MBd\n' | awk -F' *: *' "$BAUD_AWK")"
+fi
+
 echo
 if (( FAIL > 0 )); then
     echo "❌ $FAIL failed, $PASS passed"

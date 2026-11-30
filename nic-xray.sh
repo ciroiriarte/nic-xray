@@ -904,8 +904,9 @@ parse_optics() {
     OPTICS_TYPE_ALL=$(echo "$ETH_M" | awk '/Transceiver type/ { sub(/.*Transceiver type[[:space:]]*:[[:space:]]*/,""); print }')
     OPTICS_VENDOR=$(echo "$ETH_M" | awk -F' *: *' '/Vendor name[ ]*:/ {print $2; exit}')
     OPTICS_WAVELENGTH=$(echo "$ETH_M" | awk -F' *: *' '/Laser wavelength[ ]*:/ {print $2; exit}')
-    # BR, Nominal gives the actual signaling rate of the module (most reliable speed indicator)
-    OPTICS_BAUD=$(echo "$ETH_M" | awk -F' *: *' '/BR, Nominal/ {print $2; exit}')
+    # BR Nominal gives the actual signaling rate of the module (most reliable speed indicator);
+    # older ethtool versions print it as "BR, Nominal"
+    OPTICS_BAUD=$(echo "$ETH_M" | awk -F' *: *' '/BR,? Nominal/ {print $2; exit}')
 
     # Trim whitespace
     OPTICS_TYPE="${OPTICS_TYPE## }"
@@ -1079,8 +1080,24 @@ parse_optics() {
     fi
 }
 
+# Compact label of one transceiver standard: spaces removed, upper case, and the
+# SFF-8024 "25GAUI C2M AOC/ACC" (chip-to-module) wording shortened to "25GAOC"/"25GACC"
+# Args: $1=standard as ethtool prints it (e.g., "25GAUI C2M AOC")
+sfp_type_label() {
+    local L="${1// /}"
+    L="${L^^}"
+    printf '%s' "${L/GAUIC2M/G}"
+}
+
+# Speed class (Gb/s) a compact label names: leading digits followed by G ("25GBASE-SR",
+# "100GAOC"); empty when the label names none ("1000BASE-SX", "ACTIVECABLE")
+# Args: $1=compact label
+sfp_type_speed_g() {
+    [[ "$1" =~ ^([0-9]+)G ]] && printf '%s' "$((10#${BASH_REMATCH[1]}))"
+}
+
 # Normalize verbose SFP transceiver type to concise IEEE standard name
-# Uses BR, Nominal (module baud rate) as primary speed signal, negotiated speed as fallback.
+# Uses BR Nominal (module baud rate) as primary speed signal, negotiated speed as fallback.
 # Args: $1=all transceiver type lines (newline-separated), $2=BR Nominal (e.g., "25750MBd"),
 #       $3=negotiated speed (e.g., "25000Mb/s")
 # Sets caller variable: OPTICS_TYPE (overwritten with normalized value)
@@ -1099,18 +1116,17 @@ normalize_sfp_type() {
         local _AFTER="${_LINE#*: }"
         [[ "$_AFTER" == "$_LINE" ]] && _AFTER="$_LINE"
 
+        # Drop qualifiers: "25GAUI C2M AOC with worst BER of 5x10^(-5)" → "25GAUI C2M AOC"
+        _AFTER="${_AFTER%% with *}"
+
         # Split on " or " for multi-standard types
         local _REM="$_AFTER" _P
         while [[ "$_REM" == *" or "* ]]; do
             _P="${_REM%% or *}"
             _REM="${_REM#* or }"
-            _P="${_P// /}"
-            _P="${_P^^}"
-            CANDIDATES+=("$_P")
+            CANDIDATES+=("$(sfp_type_label "$_P")")
         done
-        _REM="${_REM// /}"
-        _REM="${_REM^^}"
-        CANDIDATES+=("$_REM")
+        CANDIDATES+=("$(sfp_type_label "$_REM")")
     done <<< "$TYPE_ALL"
 
     [[ ${#CANDIDATES[@]} -eq 0 ]] && return
@@ -1120,8 +1136,8 @@ normalize_sfp_type() {
         return
     fi
 
-    # Determine module speed class from BR, Nominal (MBd)
-    # BR, Nominal is the most reliable indicator of actual module speed.
+    # Determine module speed class from BR Nominal (MBd)
+    # BR Nominal is the most reliable indicator of actual module speed.
     # Map BR ranges to standard speed classes (MBd values have overhead):
     #   ~1000-1300 → 1G, ~10000-10500 → 10G, ~25000-28000 → 25G,
     #   ~40000-42000 → 40G, ~100000-112000 → 100G
@@ -1141,8 +1157,7 @@ normalize_sfp_type() {
     # Try to match BR speed class against candidates
     if [[ $BR_SPEED_G -gt 0 ]]; then
         for C in "${CANDIDATES[@]}"; do
-            local C_NUM="${C%%GBASE*}"
-            if [[ "$C_NUM" =~ ^[0-9]+$ && "$C_NUM" -eq "$BR_SPEED_G" ]]; then
+            if [[ "$(sfp_type_speed_g "$C")" == "$BR_SPEED_G" ]]; then
                 OPTICS_TYPE="$C"
                 return
             fi
@@ -1161,8 +1176,7 @@ normalize_sfp_type() {
         fi
         if [[ $SPEED_G -gt 0 ]]; then
             for C in "${CANDIDATES[@]}"; do
-                local C_NUM="${C%%GBASE*}"
-                if [[ "$C_NUM" =~ ^[0-9]+$ && "$C_NUM" -eq "$SPEED_G" ]]; then
+                if [[ "$(sfp_type_speed_g "$C")" == "$SPEED_G" ]]; then
                     OPTICS_TYPE="$C"
                     return
                 fi
