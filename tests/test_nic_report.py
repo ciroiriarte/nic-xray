@@ -1504,6 +1504,12 @@ class TestOutputFiles(Phase5Base):
             with open(merged, "rb") as fh:
                 self.assertEqual(fh.read(), before)
         self.assertEqual(os.listdir(storage), [])
+        # Another link in an unread sweep that reaches its nodes/ storage is still that sweep's nodes/
+        os.symlink(storage, os.path.join(moved, "shortcut"))
+        rc, _, err = self.cli(sweep, "-o", os.path.join(moved, "shortcut", "acme-s8-stop1d-01.err"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is a file of the nic-sweep directory", err)
+        self.assertEqual(os.listdir(storage), [])
         # The storage a read sweep's nodes/ links to is protected under its own path too
         linked = write_sweep(other, "SITE7", "20261003T000000Z", [("acme-s7-stop1d-01", "ssh-fail", None, None)])
         storage7 = os.path.join(self.tmp.name, "node-storage7")
@@ -1542,6 +1548,27 @@ class TestOutputFiles(Phase5Base):
         rc, _, err = self.cli(sweep, "-o", report)
         self.assertEqual(rc, 0, err)
         self.assertTrue(os.path.isfile(report))
+
+    def test_malformed_earlier_sweep_is_still_protected(self):
+        """#47: an earlier sweep opened for the LLDP lookback is protected even when its sweep.json is malformed."""
+        self.normal_site("SITE1")
+        sweep = os.path.join(self.root, "SITE1", "20261026T100000Z")
+        old = os.path.join(self.root, "SITE1", "20261025T100000Z")
+        os.makedirs(old)
+        with open(os.path.join(old, "sweep.json"), "w") as fh:
+            fh.write("{not json")
+        storage = os.path.join(self.tmp.name, "old-storage")
+        os.makedirs(storage)
+        os.symlink(storage, os.path.join(old, "nodes"))
+        # earlier_sweeps runs only for ports without an LLDP neighbour: call it directly
+        nr._INPUT_SWEEPS.clear()
+        self.addCleanup(nr._INPUT_SWEEPS.clear)
+        data = nr.SiteData("SITE1", "sweep", path=sweep, stamp="20261026T100000Z")
+        self.assertEqual(nr.earlier_sweeps(data, 30), [])               # unreadable: not used for the lookback
+        self.assertEqual(nr._sweep_of_file(os.path.join(storage, "h.err")), os.path.realpath(old))
+        with self.assertRaisesRegex(nr.InputError, "is a file of the nic-sweep directory"):
+            nr.write_outputs([(os.path.join(storage, "h.err"), "x")])
+        self.assertEqual(os.listdir(storage), [])
 
     def test_per_site_output_never_replaces_an_input(self):
         """#36: a derived --per-site path (FILE-SITE.ext) that is an input file is refused like -o itself."""

@@ -916,11 +916,11 @@ def earlier_sweeps(data, days):
     out = []
     for stamp in stamps[:LLDP_LOOKBACK_MAX_SWEEPS]:
         path = os.path.join(site_dir, stamp)
+        _INPUT_SWEEPS.add(os.path.realpath(path))   # before the read: a malformed sweep.json is still a sweep's
         try:
             meta = read_json(os.path.join(path, SWEEP_META_FILE), SWEEP_META_MAX)
         except InputError:
             continue
-        _INPUT_SWEEPS.add(os.path.realpath(path))
         if isinstance(meta, dict) and meta.get("site") == data.site:
             out.append((path, stamp))
     return out
@@ -4317,23 +4317,22 @@ def _sweep_of_file(path):
     base = os.path.basename(path)
     if base in SWEEP_TOP_FILES and os.path.isfile(os.path.join(folder, SWEEP_META_FILE)):
         return folder
-    # Candidate sweeps: the parent of each 'nodes' among the resolved ancestors, of each 'nodes' named in the
-    # path as given (a nodes/ that is a symbolic link resolves to another name), and every sweep read
+    # Candidate sweeps: every directory holding a sweep.json along the resolved path and along the path as given
+    # (a nodes/ or any other link in a sweep may resolve elsewhere), and every sweep this report read
     candidates = []
     current = folder
     while True:
+        candidates.append(current)
         parent = os.path.dirname(current)
-        if os.path.basename(current) == SWEEP_NODES_DIR:
-            candidates.append(parent)
         if parent == current:
             break
         current = parent
     prefix = os.sep if os.path.isabs(path) else os.curdir
+    candidates.append(os.path.realpath(prefix))
     for part in os.path.dirname(path).split(os.sep):
-        if part == SWEEP_NODES_DIR:
-            candidates.append(os.path.realpath(prefix))
         prefix = os.path.join(prefix, part)
-    # The sweeps this report read, whose nodes/ may be a link to storage named here by its own path
+        candidates.append(os.path.realpath(prefix))
+    candidates = [c for c in candidates if os.path.isfile(os.path.join(c, SWEEP_META_FILE))]
     candidates.extend(sorted(_INPUT_SWEEPS))
     for sweep in candidates:
         nodes = os.path.realpath(os.path.join(sweep, SWEEP_NODES_DIR))
