@@ -631,6 +631,14 @@ check_mlx5_port 0
 assert_eq "FEC Off, estimated: OK" "OK" "$(sev_of mlx5.phy.errors eth0)"
 assert_eq "FEC Off, estimated: no BER~0" "pre-FEC BER n/a (FEC Off)" "$(mlx5_rec REC_VALUE mlx5.phy.errors eth0)"
 assert_eq "FEC Off, estimated: no pre_fec_ber metrics" "no" "$([[ "$(metrics_of mlx5.phy.errors eth0)" == *pre_fec_ber* ]] && echo yes || echo no)"
+assert_eq "FEC Off, estimated: evidence does not claim an estimate" "no" "$([[ "$(mlx5_rec REC_EVIDENCE mlx5.phy.errors eth0)" == *"pre-FEC BER estimated"* ]] && echo yes || echo no)"
+# ethtool also names the off mode "None"
+printf 'FEC parameters for eth0:\nActive FEC encoding: None\n' > "$FIX/fec_eth0"
+reset_results
+snap_pair quiet
+check_mlx5_port 0
+assert_eq "FEC None: BER not available" "pre-FEC BER n/a (FEC None)" "$(mlx5_rec REC_VALUE mlx5.phy.errors eth0)"
+printf 'FEC parameters for eth0:\nActive FEC encoding: RS\n' > "$FIX/fec_eth0"
 printf 'FEC parameters for eth0:\nActive FEC encoding: RS\n' > "$FIX/fec_eth0"
 reset_results
 ets_write eth0 rx_bits_phy=0

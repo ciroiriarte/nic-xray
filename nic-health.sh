@@ -1486,13 +1486,11 @@ mlx5_ber_eval() {
         BITS=$(window_line_bits "$IFACE")
         if [[ -n "$CORR" && -n "$BITS" ]]; then
             REL="~"
-            EVIDENCE+="; $MLX5_BITS_COUNTER not exposed: pre-FEC BER estimated from link speed x window"
             # Judged only when every lane is NRZ; unknown lanes are only possible above 25G
             SPEED=$(read_attr "$SYSFS_NET/$IFACE/speed") || SPEED=0
             [[ "$SPEED" =~ ^[0-9]{1,7}$ ]] || SPEED=0
             if [[ -z "$ACTIVE" ]] || (( 10#$SPEED / ACTIVE > SINGLE_LANE_MAX_SPEED )); then
                 JUDGE=false
-                EVIDENCE+=" (not judged: lanes above ${SINGLE_LANE_MAX_SPEED} Mb/s may be PAM4)"
             fi
         else
             EVIDENCE+="; $MLX5_BITS_COUNTER not exposed: pre-FEC BER not computed (deep mode mlxlink reports it)"
@@ -1508,6 +1506,11 @@ mlx5_ber_eval() {
         BER_VALUE="pre-FEC BER n/a (FEC $FEC_OFF)"
         EVIDENCE+="; active FEC $FEC_OFF: nothing is corrected, so pre-FEC BER is not computed"
     elif [[ -n "$CORR" && -n "$BITS" ]] && (( BITS > 0 )); then
+        # How the BER was obtained: told only when it is computed
+        if [[ "$REL" == "~" ]]; then
+            EVIDENCE+="; $MLX5_BITS_COUNTER not exposed: pre-FEC BER estimated from link speed x window"
+            $JUDGE || EVIDENCE+=" (not judged: lanes above ${SINGLE_LANE_MAX_SPEED} Mb/s may be PAM4)"
+        fi
         BER=$(fmt_sci "$CORR" "$BITS")
         BER_VALUE="pre-FEC BER$REL$BER"
         metric_sci pre_fec_ber "$BER"
