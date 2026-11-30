@@ -201,7 +201,7 @@ Most mlx5 counters are cumulative since driver load, so absolute values alone ar
 | `mlx5.link.phy_down` | `link_down_events_phy` → `WARN` | |
 
 - Only aggregate counters are used. Per-channel `rxN_*`/`txN_*` are skipped: a 64-CPU host prints about 7,000 `ethtool -S` lines per port. Lines are parsed with parameter expansion and an exact-name lookup. A per-line regex made a 5 s run take 23 s on an 8-port host.
-- When `mlx5.phy.errors` fires on a link at ≥25 Gb/s, `ethtool --show-fec` is read. If active FEC is `Off`/`None`, the hint says so.
+- `ethtool --show-fec` is read for each port whose pre-FEC BER could be computed: with the active FEC `Off`/`None` and no corrected bits in the window, no BER is reported (#51); corrected bits that moved prove FEC is correcting, so the BER stands and the evidence notes the conflicting mode. When `mlx5.phy.errors` fires on a link at ≥25 Gb/s with FEC `Off`/`None`, the hint says so.
 - None of the counters listed → `N/A`. `ethtool -S` failure → one `mlx5.ethtool` `UNKNOWN` record. VFs are skipped (no `_phy` counters).
 - Steering (`rx_steer_missed_packets`) is not evaluated: it is informational and grows legitimately.
 - ConnectX-6 Lx observation: `tx_pci_signal_integrity` = 1 on every port after boot (link-training artifact). Absolute mode (`-I 0`) therefore WARNs on it. Delta mode does not.

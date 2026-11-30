@@ -1274,7 +1274,7 @@ check_mlx5_rule() {
         UP_S=$(( SNAP1[time] / CS_PER_SECOND ))
     fi
     # Set by mlx5_ber_eval through dynamic scoping
-    local LANE_HINT="" BER_VALUE=""
+    local LANE_HINT="" BER_VALUE="" FEC_OFF=""
     local -a NAMES1 NAMES0
     read -ra NAMES1 <<< "${SNAP1["ets_names|$IFACE"]:-}"
     read -ra NAMES0 <<< "${SNAP0["ets_names|$IFACE"]:-}"
@@ -1386,7 +1386,7 @@ check_mlx5_rule() {
     [[ -n "${LANE_HINT:-}" ]] && HINT="${HINT:+$HINT. }$LANE_HINT"
     VALUE_PARTS="${VALUE_PARTS% }"
     # The BER is the window's, not an average since boot like the history next to it
-    [[ -n "${BER_VALUE:-}" ]] && $HIST_FIRED && BER_VALUE="window $BER_VALUE"
+    [[ -n "${BER_VALUE:-}" && -z "${FEC_OFF:-}" ]] && $HIST_FIRED && BER_VALUE="window $BER_VALUE"
     [[ -n "${BER_VALUE:-}" ]] && VALUE_PARTS="${VALUE_PARTS:+$VALUE_PARTS }$BER_VALUE"
     THRESH=">0 $(mlx5_rule_severities "$R")"
     [[ "$CHECK" == "$MLX5_BER_RULE" ]] && THRESH+=", pre-FEC BER>1e-$(printf '%02d' "$MLX5_PRE_FEC_BER_WARN_EXP") $SEV_WARN"
@@ -1420,7 +1420,7 @@ active_fec_off() {
     return 0
 }
 
-# Hint prefix when PHY errors grow on a fast link running without FEC (read only on a finding)
+# Hint prefix when PHY errors grow on a fast link running without FEC (on a finding)
 fec_off_hint() {
     local IFACE="$1" SPEED MODE
     SPEED=$(read_attr "$SYSFS_NET/$IFACE/speed") || SPEED=""
@@ -1472,11 +1472,11 @@ window_line_bits() {
     printf '%d' $(( SPEED * BITS_PER_CS_PER_MBPS * ELAPSED_CS ))
 }
 
-# Pre-FEC BER and lane skew for the PHY rule. Sets BER_VALUE, LANE_HINT and may raise SEV to WARN
+# Pre-FEC BER and lane skew for the PHY rule. Sets BER_VALUE, FEC_OFF, LANE_HINT and may raise SEV to WARN
 # (uses the caller's SEV, EVIDENCE and METRICS through dynamic scoping)
 mlx5_ber_eval() {
     local IFACE="$1" CORR BITS NAME TOTAL=0 MAX=0 MAX_LANE="" LANES=0 RC ACTIVE REL="=" JUDGE=true SPEED BER
-    local BKEY="ets|$IFACE|$MLX5_BITS_COUNTER" CKEY="ets|$IFACE|$MLX5_CORRECTED_COUNTER" FEC_OFF
+    local BKEY="ets|$IFACE|$MLX5_BITS_COUNTER" CKEY="ets|$IFACE|$MLX5_CORRECTED_COUNTER"
     (( INTERVAL > 0 )) || return 0
 
     ACTIVE=$(port_active_lanes "$IFACE")
@@ -1499,9 +1499,14 @@ mlx5_ber_eval() {
         RC=0; delta "$BKEY" || RC=$?; (( RC == 0 )) && BITS=$DELTA || BITS=""
     fi
     # Without FEC nothing is corrected: the counter stays 0 and a BER from it would read as a
-    # clean link (#51). Reported as not available, with no pre_fec_ber metrics and no judgement
+    # clean link (#51). Reported as not available, with no pre_fec_ber metrics and no judgement.
+    # A counter that moved proves FEC is correcting (a stale or misleading mode), so the BER stands
     FEC_OFF=""
     [[ -n "$CORR" && -n "$BITS" ]] && FEC_OFF=$(active_fec_off "$IFACE")
+    if [[ -n "$FEC_OFF" ]] && (( CORR > 0 )); then
+        EVIDENCE+="; active FEC reads $FEC_OFF, but $MLX5_CORRECTED_COUNTER moved: FEC is correcting"
+        FEC_OFF=""
+    fi
     if [[ -n "$FEC_OFF" ]]; then
         BER_VALUE="pre-FEC BER n/a (FEC $FEC_OFF)"
         EVIDENCE+="; active FEC $FEC_OFF: nothing is corrected, so pre-FEC BER is not computed"
