@@ -424,6 +424,10 @@ assert_eq "watch: EXIT trap first, then smcup, then wrap off" "trap tput watch_w
 
 # --- Issue #49: SFP type of multi-standard modules follows BR Nominal / link speed ---
 load_functions sfp_type_label sfp_type_speed_g normalize_sfp_type
+for C in SFP_BER_QUALIFIER SFP_C2M_WORDING SFP_C2M_SHORT SFP_SPEED_CLASS_RE; do
+    LINE=$(grep -m1 "^$C=" "$SCRIPT") || { echo "❌ constant $C not found in $SCRIPT"; exit 1; }
+    eval "${LINE%%  *#*}"
+done
 AOC_TYPE="Extended: 100G AOC or 25GAUI C2M AOC with worst BER of 5x10^(-5)"
 nsfp() { local OPTICS_TYPE=""; normalize_sfp_type "$@"; printf '%s' "$OPTICS_TYPE"; }
 assert_eq "25G AOC by BR Nominal"          "25GAOC"  "$(nsfp "$AOC_TYPE" "25750MBd" "25000Mb/s")"
@@ -433,14 +437,24 @@ assert_eq "25G ACC wording shortened"      "25GACC"  "$(nsfp "Extended: 100G ACC
 assert_eq "SR4/SR pick by BR (unchanged)"  "25GBASE-SR" "$(nsfp "Extended: 100GBASE-SR4 or 25GBASE-SR" "25750MBd" "")"
 assert_eq "single type kept"               "ACTIVECABLE" "$(nsfp "Active Cable" "10300MBd" "10000Mb/s")"
 assert_eq "no speed match: first standard" "100GAOC" "$(nsfp "$AOC_TYPE" "" "")"
-assert_eq "speed class of 25GBASE-SR"      "25"  "$(sfp_type_speed_g 25GBASE-SR)"
-assert_eq "no speed class in 1000BASE-SX"  ""    "$(sfp_type_speed_g 1000BASE-SX)"
+# QSFP28 prints BR Nominal per lane in Mbps: the module label follows the link speed
+assert_eq "QSFP28 SR4 not relabelled by per-lane BR" "100GBASE-SR4" "$(nsfp "100G Ethernet: 100G Base-SR4 or 25GBase-SR" "25500Mbps" "100000Mb/s")"
+# Only the BER qualifier is dropped: other "with" wording stays
+assert_eq "CWDM4 'with FEC' kept"          "100GCWDM4MSAWITHFEC" "$(nsfp "Extended: 100G CWDM4 MSA with FEC" "" "")"
+sfp_type_speed_g SG 25GBASE-SR;  assert_eq "speed class of 25GBASE-SR"     "25" "$SG"
+sfp_type_speed_g SG 1000BASE-SX; assert_eq "no speed class in 1000BASE-SX" ""   "$SG"
+sfp_type_speed_g SG 4X10GBASE-SR; assert_eq "no speed class in 4X10GBASE-SR" "" "$SG"
 # Both ethtool spellings of the nominal bit rate are read (6.x dropped the comma)
 BAUD_AWK=$(sed -n "s/^    OPTICS_BAUD=\$(echo \"\$ETH_M\" | awk -F' \*: \*' '\(.*\)')\$/\1/p" "$SCRIPT")
 assert_eq "BR Nominal awk program found" "yes" "$([[ -n "$BAUD_AWK" ]] && echo yes)"
 if $HAVE_AWK; then
-    assert_eq "BR Nominal (ethtool 6.x)" "25750MBd" "$(printf '\tBR Nominal                                : 25750MBd\n\tBR margin max : 0%%\n' | awk -F' *: *' "$BAUD_AWK")"
-    assert_eq "BR, Nominal (older)"      "10300MBd" "$(printf '\tBR, Nominal                               : 10300MBd\n' | awk -F' *: *' "$BAUD_AWK")"
+    for AWK_BIN in awk gawk mawk "busybox awk" original-awk; do
+        command -v "${AWK_BIN%% *}" &>/dev/null || continue
+        # shellcheck disable=SC2086  # "busybox awk" is two words on purpose
+        assert_eq "BR Nominal (ethtool 6.x), $AWK_BIN" "25750MBd" "$(printf '\tBR Nominal                                : 25750MBd\n\tBR margin max : 0%%\n' | $AWK_BIN -F' *: *' "$BAUD_AWK")"
+        # shellcheck disable=SC2086
+        assert_eq "BR, Nominal (older), $AWK_BIN"      "10300MBd" "$(printf '\tBR, Nominal                               : 10300MBd\n' | $AWK_BIN -F' *: *' "$BAUD_AWK")"
+    done
 fi
 
 echo

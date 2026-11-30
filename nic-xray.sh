@@ -793,6 +793,12 @@ DOT_ID_CHARS="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 # Optical power at or below this (dBm) means no light: always ALARM
 OPTICS_DARK_DBM="-40.0"
 
+# Transceiver wording shortened in labels
+SFP_BER_QUALIFIER=" with worst BER"     # SFF-8024 AOC/ACC codes: "... AOC with worst BER of 5x10^(-5)"
+SFP_C2M_WORDING="GAUIC2M"               # "25GAUI C2M AOC" (chip-to-module) → "25GAOC"
+SFP_C2M_SHORT="G"
+SFP_SPEED_CLASS_RE='^([0-9]+)G'         # "25GBASE-SR", "100GAOC" → 25, 100
+
 # Fallback DOM thresholds (dBm) when SFP EEPROM thresholds are unavailable
 # Format: "tx_low_alarm tx_low_warn tx_high_warn tx_high_alarm rx_low_alarm rx_low_warn rx_high_warn rx_high_alarm"
 # Sources: Cisco, Juniper, FS.com datasheets (SFF-8472/SFF-8636 typical ranges)
@@ -1080,20 +1086,23 @@ parse_optics() {
     fi
 }
 
-# Compact label of one transceiver standard: spaces removed, upper case, and the
-# SFF-8024 "25GAUI C2M AOC/ACC" (chip-to-module) wording shortened to "25GAOC"/"25GACC"
-# Args: $1=standard as ethtool prints it (e.g., "25GAUI C2M AOC")
+# Compact label of one transceiver standard: spaces removed, upper case, the BER
+# qualifier dropped and the SFF-8024 C2M wording shortened ("25GAOC", "25GACC")
+# Args: $1=name of the variable to set, $2=standard as ethtool prints it
 sfp_type_label() {
-    local L="${1// /}"
+    local L="${2%%"$SFP_BER_QUALIFIER"*}"
+    L="${L// /}"
     L="${L^^}"
-    printf '%s' "${L/GAUIC2M/G}"
+    printf -v "$1" '%s' "${L/"$SFP_C2M_WORDING"/"$SFP_C2M_SHORT"}"
 }
 
-# Speed class (Gb/s) a compact label names: leading digits followed by G ("25GBASE-SR",
-# "100GAOC"); empty when the label names none ("1000BASE-SX", "ACTIVECABLE")
-# Args: $1=compact label
+# Speed class (Gb/s) a compact label names; empty when it names none
+# ("1000BASE-SX", "ACTIVECABLE", "4X10GBASE-SR")
+# Args: $1=name of the variable to set, $2=compact label
 sfp_type_speed_g() {
-    [[ "$1" =~ ^([0-9]+)G ]] && printf '%s' "$((10#${BASH_REMATCH[1]}))"
+    printf -v "$1" '%s' ""
+    [[ "$2" =~ $SFP_SPEED_CLASS_RE ]] && printf -v "$1" '%s' "$((10#${BASH_REMATCH[1]}))"
+    return 0
 }
 
 # Normalize verbose SFP transceiver type to concise IEEE standard name
@@ -1116,17 +1125,16 @@ normalize_sfp_type() {
         local _AFTER="${_LINE#*: }"
         [[ "$_AFTER" == "$_LINE" ]] && _AFTER="$_LINE"
 
-        # Drop qualifiers: "25GAUI C2M AOC with worst BER of 5x10^(-5)" → "25GAUI C2M AOC"
-        _AFTER="${_AFTER%% with *}"
-
         # Split on " or " for multi-standard types
-        local _REM="$_AFTER" _P
+        local _REM="$_AFTER" _P _LABEL
         while [[ "$_REM" == *" or "* ]]; do
             _P="${_REM%% or *}"
             _REM="${_REM#* or }"
-            CANDIDATES+=("$(sfp_type_label "$_P")")
+            sfp_type_label _LABEL "$_P"
+            CANDIDATES+=("$_LABEL")
         done
-        CANDIDATES+=("$(sfp_type_label "$_REM")")
+        sfp_type_label _LABEL "$_REM"
+        CANDIDATES+=("$_LABEL")
     done <<< "$TYPE_ALL"
 
     [[ ${#CANDIDATES[@]} -eq 0 ]] && return
@@ -1141,7 +1149,9 @@ normalize_sfp_type() {
     # Map BR ranges to standard speed classes (MBd values have overhead):
     #   ~1000-1300 → 1G, ~10000-10500 → 10G, ~25000-28000 → 25G,
     #   ~40000-42000 → 40G, ~100000-112000 → 100G
-    local BR_SPEED_G=0
+    # SFF-8636 (QSFP) prints BR Nominal in Mbps and per lane (25500Mbps on a 100G module):
+    # only the SFP "MBd" form names the module speed, so the Mbps form is left to the link speed
+    local BR_SPEED_G=0 C_SPEED_G
     if [[ -n "$BAUD" ]]; then
         local BR_NUM="${BAUD%%MBd*}"
         if [[ "$BR_NUM" =~ ^[0-9]+$ ]]; then
@@ -1157,7 +1167,8 @@ normalize_sfp_type() {
     # Try to match BR speed class against candidates
     if [[ $BR_SPEED_G -gt 0 ]]; then
         for C in "${CANDIDATES[@]}"; do
-            if [[ "$(sfp_type_speed_g "$C")" == "$BR_SPEED_G" ]]; then
+            sfp_type_speed_g C_SPEED_G "$C"
+            if [[ "$C_SPEED_G" == "$BR_SPEED_G" ]]; then
                 OPTICS_TYPE="$C"
                 return
             fi
@@ -1176,7 +1187,8 @@ normalize_sfp_type() {
         fi
         if [[ $SPEED_G -gt 0 ]]; then
             for C in "${CANDIDATES[@]}"; do
-                if [[ "$(sfp_type_speed_g "$C")" == "$SPEED_G" ]]; then
+                sfp_type_speed_g C_SPEED_G "$C"
+                if [[ "$C_SPEED_G" == "$SPEED_G" ]]; then
                     OPTICS_TYPE="$C"
                     return
                 fi
