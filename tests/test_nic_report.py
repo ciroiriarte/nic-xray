@@ -1481,6 +1481,40 @@ class TestOutputFiles(Phase5Base):
             else:
                 with open(target, "rb") as fh:
                     self.assertEqual(fh.read(), before)
+        # Symbolic links are resolved as the kernel does: 'link/..' is the link target's parent, a symlinked sweep
+        # directory or nodes/ is still that sweep, and so is a folder below nodes/
+        aliases = os.path.join(self.tmp.name, "aliases")
+        os.makedirs(aliases)
+        os.symlink(os.path.join(sweep, "nodes"), os.path.join(aliases, "to-nodes"))
+        os.symlink(sweep, os.path.join(aliases, "to-sweep"))
+        moved = write_sweep(other, "SITE8", "20261002T000000Z", [("acme-s8-stop1d-01", "ssh-fail", None, None)])
+        storage = os.path.join(self.tmp.name, "node-storage")
+        os.rename(os.path.join(moved, "nodes"), storage)
+        os.symlink(storage, os.path.join(moved, "nodes"))
+        os.makedirs(os.path.join(sweep, "nodes", "sub"))
+        for target in (os.path.join(aliases, "to-nodes", "..", "merged.csv"),
+                       os.path.join(aliases, "to-sweep", "merged.csv"),
+                       os.path.join(moved, "nodes", "acme-s8-stop1d-01.err"),
+                       os.path.join(sweep, "nodes", "sub", "x.md")):
+            with open(merged, "rb") as fh:
+                before = fh.read()
+            rc, _, err = self.cli(sweep, "-o", target)
+            self.assertEqual(rc, 1, f"{target}: {err}")
+            self.assertIn("is a file of the nic-sweep directory", err)
+            with open(merged, "rb") as fh:
+                self.assertEqual(fh.read(), before)
+        self.assertEqual(os.listdir(storage), [])
+        # --ai-brief goes through the same check
+        rc, _, err = self.cli(sweep, "-o", os.path.join(self.tmp.name, "ok.md"), "-A", err_file)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is a file of the nic-sweep directory", err)
+        # A path that reads like nodes/.. but resolves outside the sweep is an ordinary output
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(os.path.join(outside, "deep"))
+        os.symlink(os.path.join(outside, "deep"), os.path.join(sweep, "nodes", "to-outside"))
+        rc, _, err = self.cli(sweep, "-o", os.path.join(sweep, "nodes", "to-outside", "..", "merged.csv"))
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isfile(os.path.join(outside, "merged.csv")))
         # Without sweep.json the directory is not a sweep: merged.csv there is an ordinary output
         plain = os.path.join(self.tmp.name, "plain")
         os.makedirs(plain)

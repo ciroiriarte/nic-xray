@@ -170,9 +170,10 @@ LLDP_LOOKBACK_MAX_SWEEPS = 50        # earlier sweeps read at most, newest first
 SWEEP_META_MAX = 1024 * 1024         # bytes of an earlier sweep's sweep.json read for the LLDP fallback
 SWEEP_META_FILE = "sweep.json"       # what makes a directory a nic-sweep (§5.4)
 SWEEP_MANIFEST_FILE = "MANIFEST.tsv"
+SWEEP_MERGED_FILE = "merged.csv"
 SWEEP_NODES_DIR = "nodes"
 # A sweep's own files, next to sweep.json: no output may replace them, whether the report reads them or not
-SWEEP_TOP_FILES = (SWEEP_META_FILE, SWEEP_MANIFEST_FILE, "merged.csv")
+SWEEP_TOP_FILES = (SWEEP_META_FILE, SWEEP_MANIFEST_FILE, SWEEP_MERGED_FILE)
 ELAPSED_MAX_S = 24 * 3600            # a measured window (nic-health elapsed_s) longer than this is not trusted
 BDF_RE = re.compile(r"^([0-9a-fA-F]{4}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.[0-7]$")
 # Predictable interface names carry the PCI bus and device (enp130s0f0np0 -> 0000:82:00; enP2p1s0 -> 0002:01:00)
@@ -4293,16 +4294,41 @@ def _open_special(path):
     return fd
 
 
+def _target_dir(path):
+    """The directory a write to PATH lands in, resolved as the kernel does: symbolic links first, then '..'
+    (os.path.abspath would fold 'link/..' as text and name another directory)."""
+    return os.path.realpath(os.path.dirname(path) or os.curdir)
+
+
 def _sweep_of_file(path):
-    """The nic-sweep directory whose data PATH names (its sweep.json, MANIFEST.tsv or merged.csv, or anything in
-    its nodes/), whether this report reads that file or not, else None. A new file next to them is allowed."""
-    folder, base = os.path.split(os.path.abspath(path))
-    folder = os.path.realpath(folder)
+    """The nic-sweep directory whose data PATH names (its sweep.json, MANIFEST.tsv or merged.csv, or anything
+    under its nodes/), whether this report reads that file or not, else None. A new file next to them is
+    allowed. The last component is not resolved: a symbolic link there is replaced, not followed."""
+    folder = _target_dir(path)
+    base = os.path.basename(path)
     if base in SWEEP_TOP_FILES and os.path.isfile(os.path.join(folder, SWEEP_META_FILE)):
         return folder
-    parent = os.path.dirname(folder)
-    if os.path.basename(folder) == SWEEP_NODES_DIR and os.path.isfile(os.path.join(parent, SWEEP_META_FILE)):
-        return parent
+    # Candidate sweeps: the parent of each 'nodes' among the resolved ancestors, and of each 'nodes' named in the
+    # path as given (a nodes/ that is a symbolic link resolves to another name)
+    candidates = []
+    current = folder
+    while True:
+        parent = os.path.dirname(current)
+        if os.path.basename(current) == SWEEP_NODES_DIR:
+            candidates.append(parent)
+        if parent == current:
+            break
+        current = parent
+    prefix = os.sep if os.path.isabs(path) else os.curdir
+    for part in os.path.dirname(path).split(os.sep):
+        if part == SWEEP_NODES_DIR:
+            candidates.append(os.path.realpath(prefix))
+        prefix = os.path.join(prefix, part)
+    for sweep in candidates:
+        nodes = os.path.realpath(os.path.join(sweep, SWEEP_NODES_DIR))
+        inside = folder == nodes or folder.startswith(nodes.rstrip(os.sep) + os.sep)
+        if inside and os.path.isfile(os.path.join(sweep, SWEEP_META_FILE)):
+            return sweep
     return None
 
 
@@ -4355,7 +4381,7 @@ def write_outputs(outputs):
         else:
             files.append((path, data))
     for path, _ in files:
-        folder = os.path.dirname(os.path.abspath(path))
+        folder = _target_dir(path)
         if not (os.path.isdir(folder) and os.access(folder, os.W_OK | os.X_OK)):
             raise InputError(f"{path}: directory {folder} does not exist or is not writable")
         if os.path.isdir(path) and not os.path.islink(path):
@@ -4372,15 +4398,17 @@ def write_outputs(outputs):
                 raise InputError(f"cannot write the report: {path}: {exc}") from exc
     temps = []
     try:
+        targets = []                            # resolved once: the temp file and its rename share a directory
         for path, data in files:
-            folder, base = os.path.split(os.path.abspath(path))
+            folder, base = _target_dir(path), os.path.basename(path)
             tmp = os.path.join(folder, f".{base}.{secrets.token_hex(TEMP_NAME_BYTES)}.tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), REPORT_MODE)
             temps.append(tmp)
+            targets.append(os.path.join(folder, base))
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-        for (path, _), tmp in zip(files, temps):
-            os.replace(tmp, path)
+        for tmp, target in zip(temps, targets):
+            os.replace(tmp, target)
         temps = []
         for path, data in special:
             if _stream_fd(path) == 1:

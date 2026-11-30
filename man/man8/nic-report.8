@@ -434,9 +434,9 @@ directory, read or not: its
 .B MANIFEST.tsv
 or
 .BR merged.csv ,
-or anything in its
+or anything under its
 .B nodes/
-folder. Either is an input error and nothing is written; a new file in a sweep
+folder (through symbolic links too). Either is an input error and nothing is written; a new file in a sweep
 directory is allowed.
 .TP
 .BR \-P ", " \-\-per\-site
@@ -826,8 +826,8 @@ or a narrative that cannot be read (missing, not a regular file or pipe, larger
 than 256 KiB, not UTF-8, empty) or, with
 .BR \-\-strict\-narrative ,
 fails its check; or an output file cannot be written (or would replace or
-overwrite one of the report's inputs, through a hard link or with standard
-output redirected to it as well, or a file of a nic-sweep directory, or is a
+overwrite one of the report's inputs (through a hard link or with standard
+output redirected to it as well) or a file of a nic-sweep directory, or is a
 symbolic link to a FIFO or device).
 .TP
 .B 3
