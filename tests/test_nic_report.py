@@ -1504,6 +1504,24 @@ class TestOutputFiles(Phase5Base):
             with open(merged, "rb") as fh:
                 self.assertEqual(fh.read(), before)
         self.assertEqual(os.listdir(storage), [])
+        # The storage a read sweep's nodes/ links to is protected under its own path too
+        linked = write_sweep(other, "SITE7", "20261003T000000Z", [("acme-s7-stop1d-01", "ssh-fail", None, None)])
+        storage7 = os.path.join(self.tmp.name, "node-storage7")
+        os.rename(os.path.join(linked, "nodes"), storage7)
+        os.symlink(storage7, os.path.join(linked, "nodes"))
+        rc, _, err = self.cli(linked, "-o", os.path.join(storage7, "acme-s7-stop1d-01.err"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is a file of the nic-sweep directory", err)
+        self.assertEqual(os.listdir(storage7), [])
+        # A directory the kernel cannot traverse is not folded away: 'missing/../out' is refused, 'out' untouched
+        keep = os.path.join(self.tmp.name, "keep.md")
+        with open(keep, "w") as fh:
+            fh.write("keep\n")
+        rc, _, err = self.cli(sweep, "-o", os.path.join(self.tmp.name, "missing", "..", "keep.md"))
+        self.assertEqual(rc, 1, err)
+        self.assertIn("does not exist or is not writable", err)
+        with open(keep) as fh:
+            self.assertEqual(fh.read(), "keep\n")
         # --ai-brief goes through the same check
         rc, _, err = self.cli(sweep, "-o", os.path.join(self.tmp.name, "ok.md"), "-A", err_file)
         self.assertEqual(rc, 1, err)

@@ -673,6 +673,8 @@ def sweep_stamp_dt(stamp):
 # redirected to the file, has another path but the same inode); write_outputs refuses to write over any of them
 _INPUTS_READ = set()
 _INPUT_INODES = set()
+# Every nic-sweep directory read in this run (resolved): its nodes/ is protected even when reached by another path
+_INPUT_SWEEPS = set()
 
 
 def note_input(path):
@@ -721,6 +723,7 @@ def load_sweep_dir(path):
     if not os.path.isfile(meta_path):
         raise InputError(f"{path}: not a nic-sweep directory (no sweep.json)")
     meta = read_json(meta_path)
+    _INPUT_SWEEPS.add(os.path.realpath(path))
     if not isinstance(meta, dict):
         raise InputError(f"{meta_path}: not a sweep.json object")
     version = meta.get("schema_version")
@@ -917,6 +920,7 @@ def earlier_sweeps(data, days):
             meta = read_json(os.path.join(path, SWEEP_META_FILE), SWEEP_META_MAX)
         except InputError:
             continue
+        _INPUT_SWEEPS.add(os.path.realpath(path))
         if isinstance(meta, dict) and meta.get("site") == data.site:
             out.append((path, stamp))
     return out
@@ -4182,6 +4186,7 @@ def build_outputs(args, now):
     """[(path or None for stdout, text or PDF bytes)]: the report, then one per site with --per-site."""
     _INPUTS_READ.clear()                    # the inputs of this report only (it may be built more than once)
     _INPUT_INODES.clear()
+    _INPUT_SWEEPS.clear()
     args.theme_data = None
     if args.theme and args.output_format in ("html", "pdf"):    # md and json never read a theme
         args.theme_data = load_theme(args.theme)
@@ -4296,8 +4301,12 @@ def _open_special(path):
 
 def _target_dir(path):
     """The directory a write to PATH lands in, resolved as the kernel does: symbolic links first, then '..'
-    (os.path.abspath would fold 'link/..' as text and name another directory)."""
-    return os.path.realpath(os.path.dirname(path) or os.curdir)
+    (os.path.abspath would fold 'link/..' as text and name another directory). The directory as given must exist:
+    realpath also folds 'missing/..', which the kernel cannot traverse."""
+    given = os.path.dirname(path) or os.curdir
+    if not os.path.isdir(given):
+        raise InputError(f"{path}: directory {given} does not exist or is not writable")
+    return os.path.realpath(given)
 
 
 def _sweep_of_file(path):
@@ -4308,8 +4317,8 @@ def _sweep_of_file(path):
     base = os.path.basename(path)
     if base in SWEEP_TOP_FILES and os.path.isfile(os.path.join(folder, SWEEP_META_FILE)):
         return folder
-    # Candidate sweeps: the parent of each 'nodes' among the resolved ancestors, and of each 'nodes' named in the
-    # path as given (a nodes/ that is a symbolic link resolves to another name)
+    # Candidate sweeps: the parent of each 'nodes' among the resolved ancestors, of each 'nodes' named in the
+    # path as given (a nodes/ that is a symbolic link resolves to another name), and every sweep read
     candidates = []
     current = folder
     while True:
@@ -4324,6 +4333,8 @@ def _sweep_of_file(path):
         if part == SWEEP_NODES_DIR:
             candidates.append(os.path.realpath(prefix))
         prefix = os.path.join(prefix, part)
+    # The sweeps this report read, whose nodes/ may be a link to storage named here by its own path
+    candidates.extend(sorted(_INPUT_SWEEPS))
     for sweep in candidates:
         nodes = os.path.realpath(os.path.join(sweep, SWEEP_NODES_DIR))
         inside = folder == nodes or folder.startswith(nodes.rstrip(os.sep) + os.sep)
