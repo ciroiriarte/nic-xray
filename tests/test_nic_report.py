@@ -1454,6 +1454,43 @@ class TestOutputFiles(Phase5Base):
         with open(csv_in) as fh:
             self.assertEqual(fh.read(), legacy)
 
+    def test_output_never_replaces_a_sweep_file(self):
+        """#47: a sweep's files the report does not read (merged.csv, a host's .err, an earlier sweep's MANIFEST)
+        are refused like its inputs; a new file inside the sweep directory is still allowed."""
+        self.normal_site("SITE1")
+        sweep = os.path.join(self.root, "SITE1", "20261026T100000Z")
+        merged = os.path.join(sweep, "merged.csv")
+        err_file = os.path.join(sweep, "nodes", "acme-site1-stop1d-01.err")
+        for target, content in ((merged, "host,check_id\n"), (err_file, "# nic-xray (exit 0):\n")):
+            with open(target, "w") as fh:
+                fh.write(content)
+        other = os.path.join(self.tmp.name, "other")
+        old_sweep = write_sweep(other, "SITE9", "20261001T000000Z", [("acme-s9-stop1d-01", "ssh-fail", None, None)])
+        old_manifest = os.path.join(old_sweep, "MANIFEST.tsv")
+        new_node = os.path.join(sweep, "nodes", "not-yet.json")        # does not exist: still sweep data
+        for target in (merged, err_file, old_manifest, new_node):
+            before = None
+            if os.path.exists(target):
+                with open(target, "rb") as fh:
+                    before = fh.read()
+            rc, _, err = self.cli(sweep, "-o", target)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("is a file of the nic-sweep directory", err)
+            if before is None:
+                self.assertFalse(os.path.exists(target))
+            else:
+                with open(target, "rb") as fh:
+                    self.assertEqual(fh.read(), before)
+        # Without sweep.json the directory is not a sweep: merged.csv there is an ordinary output
+        plain = os.path.join(self.tmp.name, "plain")
+        os.makedirs(plain)
+        rc, _, err = self.cli(sweep, "-o", os.path.join(plain, "merged.csv"))
+        self.assertEqual(rc, 0, err)
+        report = os.path.join(sweep, "report.md")
+        rc, _, err = self.cli(sweep, "-o", report)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isfile(report))
+
     def test_per_site_output_never_replaces_an_input(self):
         """#36: a derived --per-site path (FILE-SITE.ext) that is an input file is refused like -o itself."""
         self.normal_site("SITE1")

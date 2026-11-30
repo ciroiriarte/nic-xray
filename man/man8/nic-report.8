@@ -428,8 +428,16 @@ and
 .BI /proc/self/fd/ N\fR.
 An output may not be one of the report's inputs (a sweep's
 .BR MANIFEST.tsv ,
-a node's JSON, an imported CSV, a theme file...): that is an input error and
-nothing is written.
+a node's JSON, an imported CSV, a theme file...), nor a file of any nic-sweep
+directory, read or not: its
+.BR sweep.json ,
+.B MANIFEST.tsv
+or
+.BR merged.csv ,
+or anything in its
+.B nodes/
+folder. Either is an input error and nothing is written; a new file in a sweep
+directory is allowed.
 .TP
 .BR \-P ", " \-\-per\-site
 With
@@ -819,7 +827,8 @@ than 256 KiB, not UTF-8, empty) or, with
 .BR \-\-strict\-narrative ,
 fails its check; or an output file cannot be written (or would replace or
 overwrite one of the report's inputs, through a hard link or with standard
-output redirected to it as well, or is a symbolic link to a FIFO or device).
+output redirected to it as well, or a file of a nic-sweep directory, or is a
+symbolic link to a FIFO or device).
 .TP
 .B 3
 Usage error.

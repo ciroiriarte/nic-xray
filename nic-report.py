@@ -168,6 +168,11 @@ DEFAULT_LLDP_LOOKBACK_DAYS = 30      # --lldp-lookback: earlier sweeps searched 
 LLDP_LOOKBACK_MAX_DAYS = 3650       # --lldp-lookback upper bound (keeps the date arithmetic in range)
 LLDP_LOOKBACK_MAX_SWEEPS = 50        # earlier sweeps read at most, newest first
 SWEEP_META_MAX = 1024 * 1024         # bytes of an earlier sweep's sweep.json read for the LLDP fallback
+SWEEP_META_FILE = "sweep.json"       # what makes a directory a nic-sweep (§5.4)
+SWEEP_MANIFEST_FILE = "MANIFEST.tsv"
+SWEEP_NODES_DIR = "nodes"
+# A sweep's own files, next to sweep.json: no output may replace them, whether the report reads them or not
+SWEEP_TOP_FILES = (SWEEP_META_FILE, SWEEP_MANIFEST_FILE, "merged.csv")
 ELAPSED_MAX_S = 24 * 3600            # a measured window (nic-health elapsed_s) longer than this is not trusted
 BDF_RE = re.compile(r"^([0-9a-fA-F]{4}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.[0-7]$")
 # Predictable interface names carry the PCI bus and device (enp130s0f0np0 -> 0000:82:00; enP2p1s0 -> 0002:01:00)
@@ -711,7 +716,7 @@ def read_json(path, limit=None, replaced=None):
 
 def load_sweep_dir(path):
     """Load one nic-sweep directory (design §5.4) into a SiteData."""
-    meta_path = os.path.join(path, "sweep.json")
+    meta_path = os.path.join(path, SWEEP_META_FILE)
     if not os.path.isfile(meta_path):
         raise InputError(f"{path}: not a nic-sweep directory (no sweep.json)")
     meta = read_json(meta_path)
@@ -725,7 +730,7 @@ def load_sweep_dir(path):
     if not (isinstance(site, str) and NAME_RE.match(site)):
         raise InputError(f"{meta_path}: invalid site name {site!r}")
     data = SiteData(site, "sweep", path=path, stamp=os.path.basename(os.path.normpath(path)))
-    manifest = os.path.join(path, "MANIFEST.tsv")
+    manifest = os.path.join(path, SWEEP_MANIFEST_FILE)
     note_input(manifest)
     try:
         with open(manifest, encoding="utf-8", newline="") as fh:
@@ -754,7 +759,7 @@ def load_sweep_dir(path):
 def load_node(path, host):
     """Read nodes/<host>.json of a collected host. A missing or malformed file marks that host
     unreadable (listed with the hosts not collected) instead of failing the whole report."""
-    node = os.path.join(path, "nodes", host.name + ".json")
+    node = os.path.join(path, SWEEP_NODES_DIR, host.name + ".json")
     replaced = []
     try:
         # One bad byte (a module's EEPROM vendor string, say) must not hide the host's results
@@ -856,7 +861,7 @@ def xray_port(e):
 def read_xray(path, host_name, replaced=None):
     """{interface: validated values} of nodes/<host>.xray.json in a sweep; None without the file. A malformed or
     oversized file is an InputError."""
-    xpath = os.path.join(path, "nodes", host_name + XRAY_FILE_SUFFIX)
+    xpath = os.path.join(path, SWEEP_NODES_DIR, host_name + XRAY_FILE_SUFFIX)
     if not os.path.isfile(xpath):
         return None
     doc = read_json(xpath, XRAY_MAX_BYTES, [] if replaced is None else replaced)
@@ -908,7 +913,7 @@ def earlier_sweeps(data, days):
     for stamp in stamps[:LLDP_LOOKBACK_MAX_SWEEPS]:
         path = os.path.join(site_dir, stamp)
         try:
-            meta = read_json(os.path.join(path, "sweep.json"), SWEEP_META_MAX)
+            meta = read_json(os.path.join(path, SWEEP_META_FILE), SWEEP_META_MAX)
         except InputError:
             continue
         if isinstance(meta, dict) and meta.get("site") == data.site:
@@ -1070,7 +1075,7 @@ def list_tree(root):
         if not (NAME_RE.match(site) and os.path.isdir(sdir)):
             continue
         stamps = sorted(s for s in os.listdir(sdir)
-                        if sweep_stamp_dt(s) and os.path.isfile(os.path.join(sdir, s, "sweep.json")))
+                        if sweep_stamp_dt(s) and os.path.isfile(os.path.join(sdir, s, SWEEP_META_FILE)))
         if stamps:
             tree[site] = stamps
     return tree
@@ -4034,8 +4039,9 @@ def build_parser():
                 "    site with OLD earlier, an invalid suppress file, rule catalog or theme, theme contrast\n"
                 f"    below {MIN_CONTRAST}:1 with --strict-theme, WeasyPrint missing or failing for -O pdf, a\n"
                 "    narrative that cannot be read or, with --strict-narrative, fails its check) or an\n"
-                "    output file cannot be written (or would replace an input of the report, or is a symbolic link\n"
-                "    to a FIFO or device other than /dev/stdout and the like)\n 3  usage error\n\n"
+                "    output file cannot be written (or would replace an input of the report or a file of a sweep,\n"
+                "    or is a symbolic link to a FIFO or device other than /dev/stdout and the like)\n"
+                " 3  usage error\n\n"
                 f"See also: nic-sweep.sh(8), nic-health.sh(8), nic-xray.sh(8). Design: {DESIGN_REF}"))
     p.add_argument("sweep_dirs", nargs="*", metavar="SWEEP_DIR", help="nic-sweep directories (DIR/<site>/<UTC time>)")
     p.add_argument("-R", "--sweep-root", metavar="DIR", help="nic-sweep tree; selects the latest sweep of each site")
@@ -4287,6 +4293,19 @@ def _open_special(path):
     return fd
 
 
+def _sweep_of_file(path):
+    """The nic-sweep directory whose data PATH names (its sweep.json, MANIFEST.tsv or merged.csv, or anything in
+    its nodes/), whether this report reads that file or not, else None. A new file next to them is allowed."""
+    folder, base = os.path.split(os.path.abspath(path))
+    folder = os.path.realpath(folder)
+    if base in SWEEP_TOP_FILES and os.path.isfile(os.path.join(folder, SWEEP_META_FILE)):
+        return folder
+    parent = os.path.dirname(folder)
+    if os.path.basename(folder) == SWEEP_NODES_DIR and os.path.isfile(os.path.join(parent, SWEEP_META_FILE)):
+        return parent
+    return None
+
+
 def write_outputs(outputs):
     """Write every file atomically: a temp file next to it (exclusive, random name, never through a symlink,
     REPORT_MODE), then os.replace, which also replaces a symlink at the target instead of following it. All
@@ -4297,7 +4316,8 @@ def write_outputs(outputs):
     stream aliases (STREAM_ALIAS_RE). No output, standard output included, may replace or overwrite one of the
     report's inputs: by path, and by inode on the open descriptor for what is written in place."""
     # An output must never replace a file this report read (a sweep's merged.csv given to --import, its
-    # MANIFEST.tsv, a node's JSON, a theme file...): the atomic replace would lose the input for good
+    # MANIFEST.tsv, a node's JSON, a theme file...), nor any file of a nic-sweep directory: the atomic replace
+    # would lose it for good
     for path, _ in outputs:
         if path is None or _stream_fd(path) is not None:
             continue                                    # checked on the descriptor below
@@ -4308,6 +4328,10 @@ def write_outputs(outputs):
         same_inode = st is not None and stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) in _INPUT_INODES
         if same_inode or (os.path.realpath(path) in _INPUTS_READ and (st is None or stat.S_ISREG(st.st_mode))):
             raise InputError(f"{path}: is one of the report's input files; choose another output name")
+        # A report reads only part of a sweep (not merged.csv, nor a host's .err): the rest is sweep data too
+        sweep = _sweep_of_file(path)
+        if sweep is not None:
+            raise InputError(f"{path}: is a file of the nic-sweep directory {sweep}; choose another output name")
     if any(path is None for path, _ in outputs):
         # Standard output itself (no -o) may be an input a caller opened and passed in
         with contextlib.suppress(AttributeError, ValueError, io.UnsupportedOperation):
