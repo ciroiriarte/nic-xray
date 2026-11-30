@@ -118,9 +118,9 @@ build_remote_commands
 assert_eq "remote text starts with LC_ALL=C" "yes" "$([[ "$REMOTE_HEALTH" == 'LC_ALL=C; export LC_ALL; '* ]] && echo yes)"
 # shellcheck disable=SC2016
 assert_eq "remote health: packaged tool first, bounded by a remote timeout" "yes" \
-    "$([[ "$REMOTE_HEALTH" == *'command -v nic-health || command -v nic-health.sh || exit 127'*'exec timeout -k 10 325 $S "$T" -O json -l deep -I 30'* ]] && echo yes)"
+    "$([[ "$REMOTE_HEALTH" == *'command -v nic-health || command -v nic-health.sh || exit 127'*'exec timeout -k 10 325 $S $N "$T" -O json -l deep -I 30'* ]] && echo yes)"
 # shellcheck disable=SC2016
-assert_eq "remote xray bounded" "yes" "$([[ "$REMOTE_XRAY" == *'exec timeout -k 10 115 $S "$T" --all --output json'* ]] && echo yes)"
+assert_eq "remote xray bounded" "yes" "$([[ "$REMOTE_XRAY" == *'exec timeout -k 10 115 $S $N "$T" --all --output json'* ]] && echo yes)"
 
 # Run the remote text for real under a POSIX shell, with stub sudo/timeout/nic-health
 POSIX_SH=$(command -v dash || command -v sh)
@@ -137,6 +137,7 @@ cp "$FIX/rbin/nic-health" "$FIX/rbin/id" "$FIX/rbin-nosudo/"
 # Root host without sudo (#50): a sudo stub that fails proves it is never called
 cp "$FIX/rbin/nic-health" "$FIX/rbin/timeout" "$FIX/rbin-root/"
 printf '#!/bin/sh\necho 0\n' > "$FIX/rbin-root/id"
+ln -s "$(command -v env)" "$FIX/rbin-root/env"   # root runs the tool through env(1)
 printf '#!/bin/sh\necho "sudo called" >&2\nexit 1\n' > "$FIX/rbin-root/sudo-should-not-run"
 chmod +x "$FIX/rbin-root/"*
 RPATH="$FIX/rbin:/usr/bin:/bin"
@@ -153,6 +154,17 @@ cp "$FIX/rbin-root/sudo-should-not-run" "$FIX/rbin-root/sudo"
 OUT_R=$(PATH="$FIX/rbin-root" "$POSIX_SH" -c "$REMOTE_HEALTH" 2>&1)
 assert_eq "root with sudo installed does not use it" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"
 rm -f "$FIX/rbin-root/sudo"
+# Every login shell at hand runs the text the same way: zsh does not split unquoted parameters, so
+# "sudo -n" must never travel in one variable (#50)
+for RSH in dash zsh ksh mksh bash "busybox sh"; do
+    # Absolute path: the shell is looked up in the stub PATH given to it otherwise
+    RSH_BIN=$(command -v "${RSH%% *}") || continue
+    RSH_ARGV=("$RSH_BIN"); [[ "$RSH" == *" "* ]] && RSH_ARGV+=("${RSH#* }")
+    OUT_R=$(PATH="$RPATH" "${RSH_ARGV[@]}" -c "$REMOTE_HEALTH" 2>&1)
+    assert_eq "non-root via sudo -n under $RSH" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"
+    OUT_R=$(PATH="$FIX/rbin-root" "${RSH_ARGV[@]}" -c "$REMOTE_HEALTH" 2>&1)
+    assert_eq "root directly under $RSH" "-O json -l deep -I 30" "$(jq -r .args <<< "$OUT_R" 2>/dev/null)"
+done
 
 SHIP="$SCRIPT"; build_remote_commands
 # shellcheck disable=SC2016

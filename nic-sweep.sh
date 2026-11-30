@@ -99,8 +99,12 @@ RC_KILLED=137
 SUDO_DENIED_RE='a password is required|a terminal is required|Sorry, user .* (is not allowed to execute|may not run sudo)|is not in the sudoers file|nic-sweep: sudo not found'
 # The remote side stops a little before the local limit, so a dropped ssh leaves no long-running root process
 REMOTE_LIMIT_MARGIN=5
-# How a non-root SSH user runs the tools: never prompts (a host that would ask is sudo-fail)
-REMOTE_SUDO="sudo -n"
+# How a non-root SSH user runs the tools: never prompts (a host that would ask is sudo-fail).
+# One word each: zsh login shells do not split an unquoted "sudo -n"
+REMOTE_SUDO="sudo"
+REMOTE_SUDO_OPT="-n"
+# How root runs them: a plain exec, so the command stays an external program for timeout(1)
+REMOTE_DIRECT="env"
 # Remote tool names: packaged command first, then the script name (manual installs)
 HEALTH_TOOLS=("nic-health" "nic-health.sh")
 XRAY_TOOLS=("nic-xray" "nic-xray.sh")
@@ -371,18 +375,19 @@ build_remote_commands() {
     LIMIT_H=$(( TIMEOUT > REMOTE_LIMIT_MARGIN ? TIMEOUT - REMOTE_LIMIT_MARGIN : 1 ))
     LIMIT_X=$(( XRAY_TIMEOUT - REMOTE_LIMIT_MARGIN ))
     # Root logins run the tools directly (many PVE/PBS hosts have no sudo); others need sudo -n.
-    # No id(1) counts as not root. \$S stays unquoted on the host: empty, or the words "sudo -n"
-    PREFIX="LC_ALL=C; export LC_ALL; S='$REMOTE_SUDO'; if [ \"\$(id -u 2>/dev/null)\" = 0 ]; then S=; else command -v sudo >/dev/null 2>&1 || { echo 'nic-sweep: sudo not found' >&2; exit 1; }; fi; "
+    # No id(1) counts as not root. On the host, \$S \$N is "sudo -n" or "env": one word each,
+    # and an empty unquoted \$N is dropped by every POSIX shell and by zsh
+    PREFIX="LC_ALL=C; export LC_ALL; S=$REMOTE_SUDO; N=$REMOTE_SUDO_OPT; if [ \"\$(id -u 2>/dev/null)\" = 0 ]; then S=$REMOTE_DIRECT; N=; else command -v sudo >/dev/null 2>&1 || { echo 'nic-sweep: sudo not found' >&2; exit 1; }; fi; "
     # remote_run LIMIT CMD...: CMD under timeout(1) when the host has it
     local RUN_H="if command -v timeout >/dev/null 2>&1; then exec timeout -k $KILL_AFTER $LIMIT_H"
     local RUN_X="if command -v timeout >/dev/null 2>&1; then exec timeout -k $KILL_AFTER $LIMIT_X"
     if [[ -n "$SHIP" ]]; then
         # Script arrives on stdin; written to a private temp file (mktemp: 0600, O_EXCL), removed on exit
-        REMOTE_HEALTH="${PREFIX}T=\$(mktemp /tmp/nic-health.XXXXXX) || exit 1; trap 'rm -f \"\$T\"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; cat > \"\$T\" || exit 1; if command -v timeout >/dev/null 2>&1; then timeout -k $KILL_AFTER $LIMIT_H \$S bash \"\$T\" $ARGS; else \$S bash \"\$T\" $ARGS; fi"
+        REMOTE_HEALTH="${PREFIX}T=\$(mktemp /tmp/nic-health.XXXXXX) || exit 1; trap 'rm -f \"\$T\"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; cat > \"\$T\" || exit 1; if command -v timeout >/dev/null 2>&1; then timeout -k $KILL_AFTER $LIMIT_H \$S \$N bash \"\$T\" $ARGS; else \$S \$N bash \"\$T\" $ARGS; fi"
     else
-        REMOTE_HEALTH="${PREFIX}T=\$(${FIND_HEALTH}exit $RC_MISSING) || exit $RC_MISSING; $RUN_H \$S \"\$T\" $ARGS; else exec \$S \"\$T\" $ARGS; fi"
+        REMOTE_HEALTH="${PREFIX}T=\$(${FIND_HEALTH}exit $RC_MISSING) || exit $RC_MISSING; $RUN_H \$S \$N \"\$T\" $ARGS; else exec \$S \$N \"\$T\" $ARGS; fi"
     fi
-    REMOTE_XRAY="${PREFIX}T=\$(${FIND_XRAY}exit $RC_MISSING) || exit $RC_MISSING; $RUN_X \$S \"\$T\" --all --output json; else exec \$S \"\$T\" --all --output json; fi"
+    REMOTE_XRAY="${PREFIX}T=\$(${FIND_XRAY}exit $RC_MISSING) || exit $RC_MISSING; $RUN_X \$S \$N \"\$T\" --all --output json; else exec \$S \$N \"\$T\" --all --output json; fi"
 }
 
 # --- Per-host collection ---
