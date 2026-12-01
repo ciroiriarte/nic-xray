@@ -662,7 +662,6 @@ check_mlx5_port 0
 assert_eq "FEC Off + history: WARN" "WARN" "$(sev_of mlx5.phy.errors eth0)"
 assert_eq "FEC Off + history: no window prefix" "yes" "$([[ "$(mlx5_rec REC_VALUE mlx5.phy.errors eth0)" == "history: "*" pre-FEC BER n/a (FEC Off)" ]] && echo yes)"
 printf 'FEC parameters for eth0:\nActive FEC encoding: RS\n' > "$FIX/fec_eth0"
-printf 'FEC parameters for eth0:\nActive FEC encoding: RS\n' > "$FIX/fec_eth0"
 reset_results
 ets_write eth0 rx_bits_phy=0
 snap_pair grow3
