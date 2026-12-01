@@ -56,7 +56,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # nic-sweep's remote text runs under every login shell it supports: zsh does not split
+      # unquoted parameters (#50), so its test must really run here, not be skipped
+      - name: Install login shells for the nic-sweep tests
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends zsh ksh mksh busybox dash
+
       - name: make test
+        env:
+          NIC_SWEEP_TEST_ALL_SHELLS: '1'
         run: |
           bash --version | head -1
           make test

@@ -10,7 +10,8 @@ Description:
  sweep per site under DIR/<site>/<UTC time>/: nodes/<host>.json (nic-health -O json,
  verbatim), nodes/<host>.xray.json (nic-xray --all, where installed), nodes/<host>.err,
  MANIFEST.tsv (status per host), merged.csv (all results plus collection metadata)
- and sweep.json (how the sweep ran). Never prompts: ssh BatchMode and sudo -n only.
+ and sweep.json (how the sweep ran). Never prompts: ssh BatchMode, and sudo -n unless
+ the SSH user is root (root runs the tools directly).
 
 Options:
  -f, --inventory FILE    Hosts to sweep, one per line: site,host,address[,user]
@@ -31,6 +32,7 @@ Options:
      --ship PATH         Send this local nic-health.sh to each host over ssh, run it from a
                          temporary file and delete it (for hosts without the package).
                          Needs sudo for 'bash /tmp/nic-health.*', which amounts to full root
+                         (a root SSH user needs no sudo)
      --accept-new-hostkeys  Trust unknown host keys on first contact
                          (ssh StrictHostKeyChecking=accept-new; default: your ssh policy)
  -n, --no-color          Disable color (the progress bar shows whenever stderr is a terminal)
