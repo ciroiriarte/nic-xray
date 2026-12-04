@@ -113,105 +113,189 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
     ```
     lldp tlv-select vlan-name
     ```
-  - **Juniper** — LLDP VLAN advertisement behaviour depends on platform:
-    - **EX series** — By default, Junos LLDP PDUs carry at most **5 VLAN Name TLVs** per
-      interface regardless of how many VLANs are configured. Enable full VLAN advertisement
-      with:
+  - **Juniper** — By default, Junos LLDP PDUs carry at most **5 VLAN Name TLVs** per
+    interface, regardless of how many VLANs are configured. `nic-xray.sh` then shows at most
+    5 VLANs for that port. The full list is enabled **per interface** (opt-in), with a
+    platform-specific option:
+    - **EX series:**
       ```
-      set protocols lldp interface all transmit-max-vlan-name-tlv
+      set protocols lldp interface <interface> transmit-max-vlan-name-tlv
       ```
-      With standard MTU (1500 B) this allows up to 68 VLANs; with jumbo frames (9192 B) up
-      to 523 VLANs. Reference:
-      [Juniper — Configuring the Maximum Number of VLAN Name TLVs to Transmit](https://www.juniper.net/documentation/us/en/software/junos/multicast-l2/topics/task/layer-2-services-lldp-transmit-max-vlan-name-tlv.html)
+    - **QFX series** (confirmed on QFX5120, Junos 23.4R2):
+      ```
+      set protocols lldp interface <interface> transmit-max-vlan-tlv
+      ```
+    Reference: [Juniper — Configuring the Maximum Number of VLAN Name TLVs to Transmit](https://www.juniper.net/documentation/us/en/software/junos/multicast-l2/topics/task/layer-2-services-lldp-transmit-max-vlan-name-tlv.html)
 
-      > **Apstra / IP Fabric managed fabrics (EX):** Deploy the above as a configlet.
-      > See [Apstra API snippets](#-apstra-configlet-api-snippets) below.
+    > ⚠️ **Do not enable it with `interface all`.** The option fills the LLDP PDU up to the
+    > interface MTU: each VLAN Name TLV costs about 9 B plus the VLAN name, so a trunk with a
+    > few dozen VLANs already sends PDUs larger than 1500 B, and a jumbo port can reach about 9 KB.
+    > Some NICs do not survive that. Measured on Dell R740 hosts behind QFX5120 / Junos 23.4R2:
+    >
+    > | NIC | PCI ID | Large LLDP PDUs |
+    > |---|---|---|
+    > | Intel X710 (i40e) | `8086:1572` | ❌ **Fails** from about 1500 B. Every port of the adapter enters `Firmware recovery mode detected. Limiting functionality.`; recovery needs an NVM reflash and a full power cycle (seen on Dell firmware 23.0.8 and 25.0.4 / NVM 9.56) |
+    > | Intel XXV710 (i40e) | `8086:158b` | ✅ No impact up to 4855 B (251 VLAN names, firmware LLDP agent on) |
+    > | Intel E810 (ice) | `8086:159b` | ✅ No impact up to 4923 B (255 VLAN names) |
+    >
+    > Enable it only on ports whose far-end NIC is known to cope. `nic-xray.sh` shows the
+    > driver and PCI address of each port, and `lspci -nn -s <address>` shows the PCI ID.
+    >
+    > 🧹 **Migrating from `interface all`:** earlier versions of this README enabled the option
+    > on every port. Adding per-port statements does not undo that; remove the global one first:
+    > ```
+    > delete protocols lldp interface all transmit-max-vlan-tlv
+    > delete protocols lldp interface all transmit-max-vlan-name-tlv
+    > ```
+    > `show configuration protocols lldp | display set | match "interface all"` must then print
+    > nothing. On Apstra, delete the old configlet instead (see step 4 below).
 
-    - **QFX series** — Uses a different option name than EX. On QFX (confirmed on
-      QFX5120 with Junos 23.4R2), use:
-      ```
-      set protocols lldp interface all transmit-max-vlan-tlv
-      ```
-      > **Apstra / IP Fabric managed fabrics (QFX):** Deploy the above as a configlet.
-      > See [Apstra API snippets](#-apstra-configlet-api-snippets) below.
+    > 🔗 **Link aggregation:** LLDP runs on each **physical member** port, not on the `ae`
+    > bundle, so enable the option on the member interfaces. That also lets the members of one
+    > bond be treated differently, for example an E810 member opted in and an X710 member not.
+
+    > 🛰️ **Apstra / IP Fabric managed fabrics:** opt ports in by **tagging their links** and let
+    > one tag-driven configlet render the option. See
+    > [Apstra API snippets](#-apstra-configlet-api-snippets) below.
 
 ## 🔌 Apstra Configlet API Snippets
 
-For Juniper Apstra (IP Fabric) managed fabrics, the LLDP VLAN fix can be deployed
-as a configlet via the Apstra REST API.
+For Juniper Apstra (IP Fabric) managed fabrics, the full LLDP VLAN list is enabled as an
+**opt-in per link**:
+1. A blueprint tag (here `feature:lldp-full-vlans`) marks the links that should advertise
+   the full list.
+2. One configlet renders `transmit-max-vlan-tlv` only for physical interfaces whose link carries
+   that tag. It reads the link tags Apstra exposes in the device config context
+   (`interface[*].tags`).
+
+Untagged and new ports keep the safe Junos default. Never tag links to NICs that fail on
+large PDUs (see the table above).
+
+> **Note:** these snippets were verified on Apstra 6.0 with QFX5120 leaves. On **EX** series
+> replace `transmit-max-vlan-tlv` with `transmit-max-vlan-name-tlv`. If the tag-driven
+> configlet ever renders nothing (for example, a future Apstra release renames the config
+> context field), every port falls back to the safe default of 5 VLAN names.
 
 ### 1. Authenticate
 
 ```bash
-TOKEN=$(curl -sk -X POST https://<apstra-ip>/api/user/login \
+APSTRA="https://<apstra-ip>"
+TOKEN=$(curl -sk -X POST "${APSTRA}/api/aaa/login" \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"<password>"}' \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+BLUEPRINT_ID="<blueprint-id>"   # from the Apstra URL or GET /api/blueprints
 ```
 
-### 2. Create the configlet in the design catalog
+### 2. Create the tag in the blueprint
 
 ```bash
-curl -sk -X POST https://<apstra-ip>/api/design/configlets \
-  -H "AuthToken: $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
+curl -sk -X POST "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/tags" \
+  -H "AuthToken: $TOKEN" -H "Content-Type: application/json" \
+  -d '{"label": "feature:lldp-full-vlans",
+       "description": "Leaf sends the full LLDP VLAN-name list on this link. Never tag links to Intel X710 NICs."}'
+```
+
+### 3. Tag the links to opt in
+
+Look up the link ID of each leaf port with the graph query API (one call per port):
+
+```bash
+LEAF="<leaf system label>"   # e.g. leaf1
+PORT="et-0/0/16"
+curl -sk -X POST "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/qe" \
+  -H "AuthToken: $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"query\": \"node('system', label='${LEAF}').out('hosted_interfaces').node('interface', if_name='${PORT}').out('link').node('link', name='l')\"}" \
+  | python3 -c "import sys,json; print('\n'.join(i['l']['id'] for i in json.load(sys.stdin)['items']))"
+```
+
+Then tag the links (and use `"remove"` the same way to opt a link out):
+
+```bash
+curl -sk -X POST "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/tagging" \
+  -H "AuthToken: $TOKEN" -H "Content-Type: application/json" \
+  -d '{"nodes": ["<link-id-1>", "<link-id-2>"], "add": ["feature:lldp-full-vlans"], "remove": []}'
+```
+
+Links can also be tagged in the UI: **Blueprint → Staged → Physical → Links**, select the
+links, then **Tags**.
+
+### 4. Add the tag-driven configlet to the blueprint
+
+> 🧹 **Migrating from the old `interface all` configlet:** earlier versions of this README
+> added a configlet with the same label that rendered `interface all`. It keeps enabling the
+> option on every port until it is deleted, so remove it from the blueprint before adding the
+> new one (and from the design catalog, so it is not imported again):
+>
+> ```bash
+> # Blueprint configlets that still render "interface all"
+> curl -sk -H "AuthToken: $TOKEN" "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/configlets" \
+>   | python3 -c "import sys,json; print('\n'.join(c['id'] for c in json.load(sys.stdin)['items'] if any('interface all' in g.get('template_text','') for g in c['configlet']['generators'])))"
+> curl -sk -X DELETE -H "AuthToken: $TOKEN" "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/configlets/<configlet-id>"
+>
+> # Same check in the design catalog
+> curl -sk -H "AuthToken: $TOKEN" "${APSTRA}/api/design/configlets" \
+>   | python3 -c "import sys,json; print('\n'.join(c['id'] for c in json.load(sys.stdin)['items'] if any('interface all' in g.get('template_text','') for g in c['generators'])))"
+> curl -sk -X DELETE -H "AuthToken: $TOKEN" "${APSTRA}/api/design/configlets/<configlet-id>"
+> ```
+>
+> The staged check in step 5 must not list `all`.
+
+```bash
+cat > lldp-configlet.json <<'EOF'
+{
+  "label": "LLDP_transmit-max-vlan-tlv",
+  "condition": "role in [\"leaf\"]",
+  "configlet": {
     "display_name": "LLDP_transmit-max-vlan-tlv",
-    "ref_archs": ["two_stage_l3clos"],
     "generators": [{
       "config_style": "junos",
       "section": "system",
-      "template_text": "protocols {\n    lldp {\n        interface all {\n            transmit-max-vlan-tlv;\n        }\n    }\n}",
+      "template_text": "protocols {\n    lldp {\n{% for if_name, if_param in interface.items() %}\n{% if 'feature:lldp-full-vlans' in (if_param.get('tags') or []) and not if_param.get('is_port_channel') %}\n        interface {{ if_param['intfName'] }} {\n            transmit-max-vlan-tlv;\n        }\n{% endif %}\n{% endfor %}\n    }\n}",
       "negation_template_text": "",
       "filename": ""
     }]
-  }'
+  }
+}
+EOF
+curl -sk -X POST "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/configlets" \
+  -H "AuthToken: $TOKEN" -H "Content-Type: application/json" -d @lldp-configlet.json
 ```
 
-> **Note:** `transmit-max-vlan-tlv` is the correct option for **QFX** platforms
-> (e.g., QFX5120). On **EX** series use `transmit-max-vlan-name-tlv` instead.
+`not if_param.get('is_port_channel')` keeps the option on physical member ports: LLDP has no
+session on the `ae` bundle.
 
-### 3. Assign the configlet to a blueprint
+### 5. Check the staged result, then deploy
 
-Replace `<blueprint-id>` with your blueprint UUID (found in the Apstra URL or via
-`GET /api/blueprints`).
-
-```bash
-BLUEPRINT_ID="<blueprint-id>"
-
-curl -sk -X POST "https://<apstra-ip>/api/blueprints/${BLUEPRINT_ID}/configlets" \
-  -H "AuthToken: $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "label": "LLDP_transmit-max-vlan-tlv",
-    "condition": "role in [\"leaf\"]",
-    "configlet": {
-      "display_name": "LLDP_transmit-max-vlan-tlv",
-      "generators": [{
-        "config_style": "junos",
-        "section": "system",
-        "template_text": "protocols {\n    lldp {\n        interface all {\n            transmit-max-vlan-tlv;\n        }\n    }\n}",
-        "negation_template_text": "",
-        "filename": ""
-      }]
-    }
-  }'
-```
-
-### 4. Deploy the blueprint
+Before deploying, list the interfaces that will get the option on each leaf. Only the tagged
+ports must appear; `all` means the old configlet is still attached (see step 4):
 
 ```bash
-# Get current staging version
+LEAF_NODE_ID="<leaf node id>"   # GET /api/blueprints/${BLUEPRINT_ID}/nodes?node_type=system
+curl -sk -H "AuthToken: $TOKEN" \
+  "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/nodes/${LEAF_NODE_ID}/config-rendering?type=staging" \
+  | python3 -c "import sys,json,re; print('\n'.join(sorted(set(re.findall(r'interface (\S+) \{\s*transmit-max-vlan-tlv;', json.load(sys.stdin)['config'])))))"
+
+# Deploy the staged version
 STAGING=$(curl -sk -H "AuthToken: $TOKEN" \
-  "https://<apstra-ip>/api/blueprints/${BLUEPRINT_ID}/diff-status" \
+  "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/diff-status" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['staging_version'])")
-
-# Deploy
-curl -sk -X PUT "https://<apstra-ip>/api/blueprints/${BLUEPRINT_ID}/deploy" \
-  -H "AuthToken: $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{\"version\": ${STAGING}, \"description\": \"Enable LLDP full VLAN advertisement\"}"
+curl -sk -X PUT "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/deploy" \
+  -H "AuthToken: $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"version\": ${STAGING}, \"description\": \"LLDP full VLAN list on tagged links\"}"
 ```
+
+### 6. Verify on the host
+
+Capture an **inbound** LLDP PDU on the host port and count the VLAN names. Use `-Q in`:
+without it `tcpdump` also captures the host's own `lldpd` transmissions, which are often
+much larger.
+
+```bash
+sudo tcpdump -p -Q in -i <interface> -c1 -nn -v ether proto 0x88cc | grep -c "VLAN name"
+```
+
+A tagged port shows the whole VLAN list of its trunk; an untagged port shows at most 5.
 
 ## 📦 Installation
 
