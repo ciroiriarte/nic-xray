@@ -834,26 +834,31 @@ with:
 .B lldp tlv-select vlan-name
 .RE
 .PP
-On Juniper
-.B EX series
-switches, LLDP PDUs are limited to
+On Juniper switches, LLDP PDUs carry at most
 .B 5 VLAN Name TLVs
 per interface by default, regardless of how many VLANs are configured on the
-port. To advertise the full VLAN list (up to 68 VLANs at 1500\~B MTU, up to
-523 at 9192\~B MTU):
+port. The full VLAN list is an opt-in per interface:
+.B transmit-max-vlan-name-tlv
+on EX series, and
+.B transmit-max-vlan-tlv
+on QFX series (e.g., QFX5120 running Junos 23.4R2):
 .PP
 .RS
-.B set protocols lldp interface all transmit-max-vlan-name-tlv
+.B set protocols lldp interface <interface> transmit-max-vlan-tlv
 .RE
 .PP
-On Juniper
-.B QFX series
-switches (e.g., QFX5120 running Junos 23.4R2), the option name differs from
-EX series:
-.PP
-.RS
-.B set protocols lldp interface all transmit-max-vlan-tlv
-.RE
+Do not enable it with
+.BR "interface all" .
+The option fills the PDU up to the interface MTU (each VLAN Name TLV costs
+about 9\~B plus the VLAN name), and Intel X710 adapters (PCI ID 8086:1572)
+enter firmware recovery mode on PDUs of about 1500\~B or more, which needs an
+NVM reflash and a full power cycle to recover. Intel XXV710 (8086:158b) and
+E810 (8086:159b) were measured without impact up to about 4.9\~KB. LLDP runs on
+each physical member of a link aggregation, so enable it on the member ports,
+not on the
+.B ae
+bundle. On Apstra-managed fabrics, tag the links to opt in and use the
+tag-driven configlet described in the README.
 .SH RECOMMENDATIONS
 Copy the script to
 .B /usr/local/sbin
