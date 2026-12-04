@@ -859,6 +859,20 @@ not on the
 .B ae
 bundle. On Apstra-managed fabrics, tag the links to opt in and use the
 tag-driven configlet described in the README.
+.PP
+Switches configured from an earlier version of this page still carry the
+global statement; per-interface statements do not override it. Remove it first:
+.PP
+.RS
+.nf
+delete protocols lldp interface all transmit-max-vlan-tlv
+delete protocols lldp interface all transmit-max-vlan-name-tlv
+.fi
+.RE
+.PP
+On Apstra, delete the old
+.B interface all
+configlet from the blueprint and the design catalog instead.
 .SH RECOMMENDATIONS
 Copy the script to
 .B /usr/local/sbin

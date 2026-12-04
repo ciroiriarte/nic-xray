@@ -140,6 +140,15 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
     >
     > Enable it only on ports whose far-end NIC is known to cope. `nic-xray.sh` shows the
     > driver and PCI address of each port, and `lspci -nn -s <address>` shows the PCI ID.
+    >
+    > 🧹 **Migrating from `interface all`:** earlier versions of this README enabled the option
+    > on every port. Adding per-port statements does not undo that; remove the global one first:
+    > ```
+    > delete protocols lldp interface all transmit-max-vlan-tlv
+    > delete protocols lldp interface all transmit-max-vlan-name-tlv
+    > ```
+    > `show configuration protocols lldp | display set | match "interface all"` must then print
+    > nothing. On Apstra, delete the old configlet instead (see step 4 below).
 
     > 🔗 **Link aggregation:** LLDP runs on each **physical member** port, not on the `ae`
     > bundle, so enable the option on the member interfaces. That also lets the members of one
@@ -213,6 +222,25 @@ links, then **Tags**.
 
 ### 4. Add the tag-driven configlet to the blueprint
 
+> 🧹 **Migrating from the old `interface all` configlet:** earlier versions of this README
+> added a configlet with the same label that rendered `interface all`. It keeps enabling the
+> option on every port until it is deleted, so remove it from the blueprint before adding the
+> new one (and from the design catalog, so it is not imported again):
+>
+> ```bash
+> # Blueprint configlets that still render "interface all"
+> curl -sk -H "AuthToken: $TOKEN" "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/configlets" \
+>   | python3 -c "import sys,json; print('\n'.join(c['id'] for c in json.load(sys.stdin)['items'] if any('interface all' in g.get('template_text','') for g in c['configlet']['generators'])))"
+> curl -sk -X DELETE -H "AuthToken: $TOKEN" "${APSTRA}/api/blueprints/${BLUEPRINT_ID}/configlets/<configlet-id>"
+>
+> # Same check in the design catalog
+> curl -sk -H "AuthToken: $TOKEN" "${APSTRA}/api/design/configlets" \
+>   | python3 -c "import sys,json; print('\n'.join(c['id'] for c in json.load(sys.stdin)['items'] if any('interface all' in g.get('template_text','') for g in c['generators'])))"
+> curl -sk -X DELETE -H "AuthToken: $TOKEN" "${APSTRA}/api/design/configlets/<configlet-id>"
+> ```
+>
+> The staged check in step 5 must not list `all`.
+
 ```bash
 cat > lldp-configlet.json <<'EOF'
 {
@@ -240,7 +268,7 @@ session on the `ae` bundle.
 ### 5. Check the staged result, then deploy
 
 Before deploying, list the interfaces that will get the option on each leaf. Only the tagged
-ports must appear:
+ports must appear; `all` means the old configlet is still attached (see step 4):
 
 ```bash
 LEAF_NODE_ID="<leaf node id>"   # GET /api/blueprints/${BLUEPRINT_ID}/nodes?node_type=system
