@@ -100,6 +100,17 @@ JSON_CTRL_CHAR=$'[\x01-\x1f]'
 # Monotonic clock source for metrics sampling (seconds since boot, unaffected by NTP steps)
 PROC_UPTIME="/proc/uptime"
 
+# LLDP VLAN entries as lldpctl prints them: "VLAN:  100, pvid: no vlan-100" (ID, PVID flag, name).
+# PVID flag and name are optional groups so a bare "VLAN: 100" line still yields its ID
+LLDP_VLAN_RE='VLAN:[[:space:]]+([0-9]+)(,[[:space:]]+pvid:[[:space:]]+(yes|no)([[:space:]]+([^[:space:]].*))?)?'
+# Junos advertises at most this many VLAN-name TLVs per port by default; a Juniper peer sending
+# exactly this many may have more VLANs on the port than the host can see over LLDP
+JUNOS_DEFAULT_MAX_VLAN_NAMES=5
+JUNIPER_SYSDESCR_PREFIX="Juniper Networks"
+VLAN_TRUNC_MARK="*"
+VLAN_TRUNC_DOT_LABEL="possibly truncated"
+VLAN_TRUNC_LEGEND="${VLAN_TRUNC_DOT_LABEL} (Junos default: ${JUNOS_DEFAULT_MAX_VLAN_NAMES} VLAN names)"
+
 # LOCALE setup. Two different needs:
 # * bash itself needs a UTF-8 locale so ${#STR} counts the icons as one column each;
 # * the tools whose output is parsed (ethtool, lldpctl, grep, awk, sort...) must run in
@@ -298,6 +309,10 @@ while true; do
 			echo -e "Options:"
 			echo -e " -l, --lacp          Show LACP Aggregator ID and Partner MAC per interface"
 			echo -e " -t, --vlan          Show VLAN tagging information (from LLDP)"
+			echo -e "                     ${VLAN_TRUNC_MARK} marks a possibly truncated list: a single Juniper peer"
+			echo -e "                     advertising exactly ${JUNOS_DEFAULT_MAX_VLAN_NAMES} VLAN names (the Junos default limit)"
+			echo -e "                     CSV adds 'VLAN Possibly Truncated' (yes/no); JSON adds"
+			echo -e "                     \"vlan_possibly_truncated\" (true/false)"
 			echo -e " -b, --bmac          Show the Bond MAC: the bond's 802.3ad (LACP) system MAC"
 			echo -e "                     N/A outside an 802.3ad bond"
 			echo -e " -o, --optics        Show SFP/QSFP transceiver diagnostics (Tx/Rx power, health)"
@@ -1283,7 +1298,7 @@ declare -a DATA_BOND_PLAIN DATA_BOND_COLOR
 declare -a DATA_BMAC
 declare -a DATA_LACP_PLAIN DATA_LACP_COLOR DATA_LACP_PEER
 declare -a DATA_LLDP_AGGID
-declare -a DATA_VLAN DATA_SWITCH DATA_PORT DATA_PORT_DESCR
+declare -a DATA_VLAN DATA_VLAN_TRUNC DATA_SWITCH DATA_PORT DATA_PORT_DESCR
 declare -a DATA_OPTICS_TYPE
 declare -a DATA_OPTICS_TX_PLAIN DATA_OPTICS_TX_COLOR
 declare -a DATA_OPTICS_RX_PLAIN DATA_OPTICS_RX_COLOR
@@ -1552,7 +1567,7 @@ collect_data() {
     DATA_LINK_PLAIN=(); DATA_LINK_COLOR=(); DATA_SPEED_PLAIN=(); DATA_SPEED_COLOR=()
     DATA_BOND_PLAIN=(); DATA_BOND_COLOR=(); DATA_BMAC=()
     DATA_LACP_PLAIN=(); DATA_LACP_COLOR=(); DATA_LACP_PEER=(); DATA_LLDP_AGGID=()
-    DATA_VLAN=(); DATA_SWITCH=(); DATA_PORT=(); DATA_PORT_DESCR=()
+    DATA_VLAN=(); DATA_VLAN_TRUNC=(); DATA_SWITCH=(); DATA_PORT=(); DATA_PORT_DESCR=()
     DATA_OPTICS_TYPE=(); DATA_OPTICS_TX_PLAIN=(); DATA_OPTICS_TX_COLOR=()
     DATA_OPTICS_RX_PLAIN=(); DATA_OPTICS_RX_COLOR=()
     DATA_OPTICS_TX_DBM=(); DATA_OPTICS_RX_DBM=()
@@ -1845,22 +1860,13 @@ for IFACE in "${ENUM_IFACES[@]}"; do
         fi
 
         # VLAN Info from LLDP
-        VLAN_INFO=""
+        VLAN_INFO=""; VLAN_TRUNC="no"
         if $SHOW_VLAN; then
-            while IFS= read -r LINE; do
-                VLAN_ID=$(echo "$LINE" | awk -F'VLAN: ' '{print $2}' | awk -F', ' '{print $1}'|awk '{ print $1 }')
-                PVID=$(echo "$LINE" | awk -F'pvid: ' '{print $2}' | awk '{print $1}')
-                [[ $PVID == "yes" ]] && VLAN_INFO+="${VLAN_ID}[P];" || VLAN_INFO+="${VLAN_ID};"
-            done <<< "$(echo "$LLDP_OUTPUT" | grep -E 'VLAN:\s+[0-9]')"
-            VLAN_INFO=${VLAN_INFO%, }
-            VLAN_INFO="${VLAN_INFO%;}"
-            if [[ -z "$VLAN_INFO" ]]; then
-                VLAN_INFO="N/A"
-            fi
+            parse_lldp_vlans "$LLDP_OUTPUT" "${SWITCH_NAME:+${DATA_SWITCH_DESCR[$SWITCH_NAME]:-}}"
         fi
     else
         SWITCH_NAME=""; PORT_NAME=""; PORT_DESCR="N/A"
-        LLDP_AGGID="N/A"; VLAN_INFO="N/A"
+        LLDP_AGGID="N/A"; VLAN_INFO="N/A"; VLAN_TRUNC="no"
     fi
 
     # Optics data collection (physical interfaces only — virtual devices have no SFP)
@@ -1908,6 +1914,7 @@ for IFACE in "${ENUM_IFACES[@]}"; do
     DATA_LACP_PEER[ROW_COUNT]="$LACP_PEER"
     DATA_LLDP_AGGID[ROW_COUNT]="$LLDP_AGGID"
     DATA_VLAN[ROW_COUNT]="$VLAN_INFO"
+    DATA_VLAN_TRUNC[ROW_COUNT]="$VLAN_TRUNC"
     DATA_SWITCH[ROW_COUNT]="$SWITCH_NAME"
     DATA_PORT[ROW_COUNT]="$PORT_NAME"
     DATA_PORT_DESCR[ROW_COUNT]="$PORT_DESCR"
@@ -2296,7 +2303,18 @@ COL_W_SPEED=$(max_width "Speed/Duplex" "${DATA_SPEED_PLAIN[@]}")
 COL_W_BOND=$(max_width "Parent Bond" "${DATA_BOND_PLAIN[@]}")
 COL_W_BMAC=$(max_width "Bond MAC" "${DATA_BMAC[@]}")
 COL_W_LACP=$(max_width "LACP Status" "${DATA_LACP_PLAIN[@]}")
-COL_W_VLAN=$(max_width "VLAN" "${DATA_VLAN[@]}")
+# The table marks a possibly truncated VLAN list at display time (DATA_VLAN keeps the plain list)
+DISP_VLAN=()
+VLAN_TRUNC_SEEN=false
+for _dvi in "${!DATA_VLAN[@]}"; do
+    DISP_VLAN[_dvi]="${DATA_VLAN[$_dvi]}"
+    if [[ "${DATA_VLAN_TRUNC[$_dvi]:-no}" == "yes" ]]; then
+        DISP_VLAN[_dvi]+="$VLAN_TRUNC_MARK"
+        VLAN_TRUNC_SEEN=true
+    fi
+done
+unset _dvi
+COL_W_VLAN=$(max_width "VLAN" "${DISP_VLAN[@]}")
 COL_W_SWITCH=$(max_width "Switch Name" "${DATA_SWITCH[@]}")
 COL_W_PORT=$(max_width "Port Name" "${DATA_PORT[@]}")
 COL_W_PORT_DESCR=$(max_width "Port Descr" "${DATA_PORT_DESCR[@]}")
@@ -2477,6 +2495,31 @@ _extract_lldp_tlv() {
     _HEX="${_LINE##*Len: }"
     _HEX="${_HEX#* }"
     _decode_hex_ascii "$_HEX"
+}
+
+# --- Helper: VLAN list from lldpctl output ---
+# Usage: parse_lldp_vlans <lldpctl output> [peer SysDescr]
+# Sets VLAN_INFO ("100;200[P]", [P] marks the PVID; "N/A" when none), VLAN_NAME_COUNT (entries
+# carrying a VLAN name) and VLAN_TRUNC (yes/no). VLAN_TRUNC is yes when a single Juniper peer
+# advertises exactly JUNOS_DEFAULT_MAX_VLAN_NAMES names: Junos stops there by default, so the
+# port may carry more VLANs than LLDP shows. An empty SysDescr (no SysName) never flags.
+parse_lldp_vlans() {
+    local _LLDP="$1" _DESCR="${2:-}" _LINE _NEIGHBORS=0
+    VLAN_INFO=""; VLAN_NAME_COUNT=0; VLAN_TRUNC="no"
+    while IFS= read -r _LINE; do
+        if [[ "$_LINE" == Interface:* ]]; then
+            (( ++_NEIGHBORS ))
+        elif [[ "$_LINE" =~ $LLDP_VLAN_RE ]]; then
+            VLAN_INFO+="${VLAN_INFO:+;}${BASH_REMATCH[1]}"
+            [[ "${BASH_REMATCH[3]}" == "yes" ]] && VLAN_INFO+="[P]"
+            [[ -n "${BASH_REMATCH[5]}" ]] && (( ++VLAN_NAME_COUNT ))
+        fi
+    done <<< "$_LLDP"
+    [[ -z "$VLAN_INFO" ]] && VLAN_INFO="N/A"
+    if (( VLAN_NAME_COUNT == JUNOS_DEFAULT_MAX_VLAN_NAMES && _NEIGHBORS == 1 )) \
+        && [[ "$_DESCR" == "$JUNIPER_SYSDESCR_PREFIX"* ]]; then
+        VLAN_TRUNC="yes"
+    fi
 }
 
 # Extract switch serial number from LLDP vendor-specific TLVs.
@@ -3229,6 +3272,7 @@ DOTHEADER
                     fi
                 done
                 EDGE_LABEL="VLAN ${VLAN_TEXT}"
+                [[ "${DATA_VLAN_TRUNC[$i]:-no}" == "yes" ]] && EDGE_LABEL+="<BR/><I>${VLAN_TRUNC_DOT_LABEL}</I>"
             fi
 
             local TIER
@@ -3406,7 +3450,7 @@ print_csv_header() {
         "Device" "Driver" "Firmware" "Interface" "MAC Address" "MTU" "MTU Warn" "Link" "Speed/Duplex" "Speed Mb/s" "Duplex" "Parent Bond"
     ${SHOW_BMAC} && printf "${FS}%s" "Bond MAC"
     ${SHOW_LACP} && printf "${FS}%s" "LACP Status"
-    ${SHOW_VLAN} && printf "${FS}%s" "VLAN"
+    ${SHOW_VLAN} && printf "${FS}%s${FS}%s" "VLAN" "VLAN Possibly Truncated"
     if ${SHOW_OPTICS}; then
         printf "${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s" \
             "SFP Type" "SFP Vendor" "Wavelength" "Tx Power (dBm)" "Tx Status" \
@@ -3577,7 +3621,7 @@ if [[ "${OUTPUT_FORMAT}" == "table" ]]; then
             printf '%s' "${COL_GAP_TEXT}"
             pad_color "${DATA_LACP_COLOR[$i]}" "$COL_W_LACP"
         fi
-        ${SHOW_VLAN} && printf "${COL_GAP}%-${COL_W_VLAN}s" "${DATA_VLAN[$i]}"
+        ${SHOW_VLAN} && printf "${COL_GAP}%-${COL_W_VLAN}s" "${DISP_VLAN[$i]}"
         if ${SHOW_OPTICS}; then
             printf "${COL_GAP}%-${COL_W_OPT_TYPE}s" "${DATA_OPTICS_TYPE[$i]}"
             printf '%s' "${COL_GAP_TEXT}"
@@ -3602,6 +3646,9 @@ if [[ "${OUTPUT_FORMAT}" == "table" ]]; then
     unset _IFACE_DEPTH_MAP
     if ${SHOW_METRICS}; then
         printf '\n📊 Metrics sampled over %ds\n' "$METRICS_ELAPSED"
+    fi
+    if ${SHOW_VLAN} && ${VLAN_TRUNC_SEEN}; then
+        printf '\n%s %s\n' "$VLAN_TRUNC_MARK" "$VLAN_TRUNC_LEGEND"
     fi
 elif [[ "${OUTPUT_FORMAT}" == "csv" ]]; then
     fmt_escape FS "${FIELD_SEP:-,}"
@@ -3640,7 +3687,7 @@ elif [[ "${OUTPUT_FORMAT}" == "csv" ]]; then
             "$(csv_escape "${DATA_BOND_PLAIN[$i]}")"
         ${SHOW_BMAC} && printf "${FS}%s" "$(csv_escape "${DATA_BMAC[$i]}")"
         ${SHOW_LACP} && printf "${FS}%s" "$(csv_escape "${DATA_LACP_PLAIN[$i]}")"
-        ${SHOW_VLAN} && printf "${FS}%s" "$(csv_escape "${DATA_VLAN[$i]}")"
+        ${SHOW_VLAN} && printf "${FS}%s${FS}%s" "$(csv_escape "${DATA_VLAN[$i]}")" "$(csv_escape "${DATA_VLAN_TRUNC[$i]:-no}")"
         if ${SHOW_OPTICS}; then
             printf "${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s${FS}%s" \
                 "$(csv_escape "${DATA_OPTICS_TYPE[$i]}")" \
@@ -3718,6 +3765,9 @@ elif [[ "${OUTPUT_FORMAT}" == "json" ]]; then
         fi
         if ${SHOW_VLAN}; then
             printf ',\n    "vlan": "%s"' "$(json_escape "${DATA_VLAN[$i]}")"
+            local _VLAN_TRUNC_JSON=false
+            [[ "${DATA_VLAN_TRUNC[$i]:-no}" == "yes" ]] && _VLAN_TRUNC_JSON=true
+            printf ',\n    "vlan_possibly_truncated": %s' "$_VLAN_TRUNC_JSON"
         fi
         if ${SHOW_OPTICS}; then
             printf ',\n    "optics": {\n'

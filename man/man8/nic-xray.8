@@ -98,7 +98,13 @@ indicating they are wired to different LAG groups on that switch. Shown in red.
 .BR \-t ", " \-\-vlan
 Show VLAN tagging information obtained from LLDP. Displays VLAN IDs with a
 .B [P]
-marker for the port VLAN ID (PVID).
+marker for the port VLAN ID (PVID). A list that may be cut short by the
+Junos default of 5 VLAN Name TLVs is marked with
+.B *
+in the table (see
+.B "Possibly truncated VLAN lists"
+under
+.BR REQUIREMENTS ).
 .TP
 .BR \-b ", " \-\-bmac
 Show the Bond MAC column: the bond's 802.3ad (LACP) system MAC address, from the
@@ -479,7 +485,15 @@ are appended when misconfigurations are detected.
 .BR \-\-vlan )
 VLAN IDs from LLDP, with
 .B [P]
-indicating the port VLAN ID.
+indicating the port VLAN ID. A trailing
+.B *
+marks a possibly truncated list; a legend under the table explains it.
+CSV output adds a
+.B "VLAN Possibly Truncated"
+column
+.RB ( yes / no )
+right after
+.BR VLAN .
 .PP
 The following columns are shown when
 .B \-\-physical
@@ -630,7 +644,17 @@ No color codes are emitted. The default comma delimiter can be changed with
 A JSON array where each element is an object representing one interface.
 All fields use plain strings without color codes. Optional fields
 .RB ( bond_mac ", " lacp_status ", " vlan )
-are included only when their respective flags are active. The
+are included only when their respective flags are active. With
+.BR \-\-vlan ,
+the boolean
+.B vlan_possibly_truncated
+is always emitted next to
+.BR vlan ;
+the
+.B vlan
+string itself never carries the
+.B *
+marker. The
 .B port_descr
 field is always included.
 .SS DOT / SVG / PNG (Diagram)
@@ -676,7 +700,9 @@ and a red error row if drops, errors, or FIFO errors are detected
 .B Edge labels
 showing VLAN information near the NIC end and negotiated speed tier near
 the switch port end. PVID is bold and underlined to distinguish it from
-tagged VLANs
+tagged VLANs. A possibly truncated VLAN list adds an italic
+.I possibly truncated
+line
 .IP \(bu
 .B Edge thickness
 scales with negotiated speed tier (thicker = faster): Fast Ethernet, 1 GbE,
@@ -873,6 +899,33 @@ delete protocols lldp interface all transmit-max-vlan-name-tlv
 On Apstra, delete the old
 .B interface all
 configlet from the blueprint and the design catalog instead.
+.PP
+.B Possibly truncated VLAN lists:
+with
+.BR \-\-vlan ,
+an interface whose VLAN list is flagged (\fB*\fR in the table,
+.B "VLAN Possibly Truncated"
+= yes in CSV,
+.B vlan_possibly_truncated
+= true in JSON, an italic note on the diagram edge) meets all of these:
+.RS
+.IP \(bu 2
+the LLDP peer advertises exactly 5 VLAN entries that carry a VLAN name
+(entries without a name, such as a bare PVID, are not counted);
+.IP \(bu 2
+the peer SysDescr starts with
+.BR "Juniper Networks" ;
+.IP \(bu 2
+the interface has exactly one LLDP neighbour, and that neighbour reports a
+SysName.
+.RE
+.PP
+The port may carry more VLANs than LLDP shows; check the switch configuration.
+The flag is a heuristic: a port with exactly 5 VLANs is flagged too. The VLAN-name
+count is a proxy calibrated for the Junos
+.B transmit\-max\-vlan\-tlv
+default; it does not measure the PDU size, so other TLVs that grow the PDU are
+not seen.
 .SH RECOMMENDATIONS
 Copy the script to
 .B /usr/local/sbin
