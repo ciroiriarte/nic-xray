@@ -284,6 +284,11 @@ ethtool() {
         [[ -e "$FIX/fec_$2" ]] && cat "$FIX/fec_$2"
         return 0
     fi
+    if [[ "$1" == "--show-priv-flags" ]]; then
+        [[ -e "$FIX/priv_$2" ]] || { echo "no private flags" >&2; return 1; }
+        cat "$FIX/priv_$2"
+        return 0
+    fi
     if [[ "$1" == "-S" ]]; then
         [[ -e "$FIX/ets_$2" ]] || { echo "no stats available" >&2; return 1; }
         cat "$FIX/ets_$2"
@@ -1649,6 +1654,193 @@ fi
 TOOL_PATH[timeout]="$SAVED_TIMEOUT"
 TOOL_PATH[journalctl]=""
 LOOKBACK_STATE=""
+
+# --- Firmware recovery mode in the look-back (generic.fw.recovery) ---
+# i40e/ice log it per PCI function ("BDF:"), not per netdev; other BDFs and other text never count
+cat > "$FIX/kernel_log_fw" <<'EOF2'
+i40e 0000:01:00.0: Firmware recovery mode detected. Limiting functionality.
+i40e 0000:01:00.0: Refer to the Intel(R) Ethernet Adapters and Devices User Guide for details on firmware recovery mode.
+i40e 0000:01:00.0: Firmware recovery mode detected. Limiting functionality.
+ice 0000:03:00.0: Firmware recovery mode detected. Limiting functionality.
+i40e 0000:99:00.0: Firmware recovery mode detected. Limiting functionality.
+i40e 0000:02:00.0: firmware recovery mode detected
+foo: 0000:01:00.1 Firmware recovery mode detected
+foo : Firmware recovery mode detected
+EOF2
+declare -A FWR=()
+FWR_ERR=$(count_fw_recovery FWR < "$FIX/kernel_log_fw" 2>&1 >/dev/null)
+assert_eq "fw recovery bare colon token: no stderr" "" "$FWR_ERR"
+count_fw_recovery FWR < "$FIX/kernel_log_fw"
+assert_eq "fw recovery counted per function" "2 0 0 1" "${FWR[eth0]} ${FWR[eth1]} ${FWR[eth2]} ${FWR[eth3]}"
+assert_eq "fw recovery unknown BDF not added" "" "${FWR[0000:99:00.0]:-}"
+LOOKBACK_STATE="$LOOKBACK_OK"
+LOOKBACK_DOWNS=([eth0]=0 [eth1]=0 [eth2]=0 [eth3]=0)
+LOOKBACK_FW_RECOVERY=([eth0]=2 [eth1]=0 [eth2]=0 [eth3]=1)
+reset_results; check_lookback
+assert_eq "fw recovery CRIT" "CRIT" "$(sev_of generic.fw.recovery eth0)"
+assert_eq "fw recovery CRIT (ice)" "CRIT" "$(sev_of generic.fw.recovery eth3)"
+assert_eq "fw recovery: no row without messages" "MISSING" "$(sev_of generic.fw.recovery eth1)"
+assert_eq "fw recovery metrics" '"recovery_messages": 2, "window_min": 60' "$(metrics_of generic.fw.recovery eth0)"
+INTERVAL=0
+reset_results; check_lookback
+assert_eq "fw recovery CRIT in absolute mode" "CRIT" "$(sev_of generic.fw.recovery eth0)"
+INTERVAL=5
+LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=()
+# collect_lookback fills both counts from one journal read
+TOOL_PATH[journalctl]="$JOURNAL_STUB"
+cp "$FIX/kernel_log_fw" "$FIX/kernel_log"
+journal_stub 0
+lookback_run
+assert_eq "collect_lookback fills fw recovery" "$LOOKBACK_OK 2" "$LOOKBACK_STATE ${LOOKBACK_FW_RECOVERY[eth0]}"
+TOOL_PATH[journalctl]=""
+LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=()
+
+# --- Known PCI issues (generic.known_issue, #57) ---
+# Same port, PCI ID swapped: X710 (8086:1572) is judged; XXV710 (158b) and E810 (159b) get no row
+# although i40e/ice drive them
+LLDPCTL_STUB="$FIX/bin/lldpctl"
+cat > "$LLDPCTL_STUB" <<EOF2
+#!/bin/bash
+printf '%s\n' "\$*" > "$FIX/lldp_argv"
+[[ -e "$FIX/lldp_\$1" ]] && cat "$FIX/lldp_\$1"
+exit "\$(cat "$FIX/lldp_rc" 2>/dev/null || echo 0)"
+EOF2
+chmod +x "$LLDPCTL_STUB"
+lldp_write() {  # lldp_write <iface> <named VLANs> [unnamed PVID]: one Juniper neighbour
+    local V
+    {
+        printf -- '-------------------------------------------------------------------------------\n'
+        printf 'LLDP neighbors:\n'
+        printf -- '-------------------------------------------------------------------------------\n'
+        printf 'Interface:    %s, via: LLDP, RID: 1, Time: 83 days, 00:21:58\n' "$1"
+        printf '  Chassis:     \n    SysName:      leaf-01.example.net\n'
+        printf '    SysDescr:     Juniper Networks, Inc. qfx5120-48y-8c Ethernet Switch, kernel JUNOS 23.4R2-S4.11\n'
+        [[ -n "${3:-}" ]] && printf '  VLAN:         %s, pvid: yes\n' "$3"
+        for (( V = 0; V < $2; V++ )); do printf '  VLAN:         %d, pvid: no vlan-%d\n' $(( 100 + V )) $(( 100 + V )); done
+        printf '  Unknown TLVs:\n    TLV:          OUI: 00,80,C2, SubType: 7, Len: 5 07,00,00,02,3D\n'
+    } > "$FIX/lldp_$1"
+}
+known_run() {  # known_run <device id>: check_known_issue on eth2 with that Intel device ID
+    printf '0x8086\n' > "$SYSFS_PCI/0000:02:00.0/vendor"
+    printf '%s\n' "$1" > "$SYSFS_PCI/0000:02:00.0/device"
+    rm -f "$FIX/lldp_argv"
+    reset_results
+    check_known_issue 2
+}
+known_field() {  # known_field <array name>: that field of the first generic.known_issue record on eth2
+    local -n _F="$1"
+    local i
+    for i in "${!REC_SEV[@]}"; do
+        [[ "${REC_CHECK[i]} ${REC_TARGET[i]}" == "generic.known_issue eth2" ]] && { printf '%s' "${_F[i]}"; return; }
+    done
+}
+TOOL_PATH[lldpctl]="$LLDPCTL_STUB"
+printf 'Private flags for eth2:\nMFP                   : off\ndisable-fw-lldp       : on\nrs-fec                : on\n' > "$FIX/priv_eth2"
+
+lldp_write eth2 7 260
+known_run 0x1572
+assert_eq "X710 peer with 7 VLAN names WARN" "WARN" "$(sev_of generic.known_issue eth2)"
+assert_eq "X710 value and unit" "7 VLAN names" "$(known_field REC_VALUE) $(known_field REC_UNIT)"
+assert_eq "X710 threshold" ">5 VLAN names WARN" "$(known_field REC_THRESHOLD)"
+assert_eq "X710 evidence" "peer advertises 7 VLAN names (lldpctl); PCI 8086:1572 (Intel X710): X710 enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B" "$(known_field REC_EVIDENCE)"
+assert_eq "X710 hint" "yes" "$([[ "$(known_field REC_HINT)" == *transmit-max-vlan-tlv*transmit-max-vlan-name-tlv* ]] && echo yes)"
+assert_eq "X710 ref" "https://github.com/ciroiriarte/nic-xray/issues/57" "$(known_field REC_REF)"
+assert_eq "X710 metrics" '"pci_id": "8086:1572", "vlan_names": 7, "vlan_names_limit": 5' "$(metrics_of generic.known_issue eth2)"
+assert_eq "lldpctl queried for the port only" "eth2" "$(< "$FIX/lldp_argv")"
+json_strict_check "known issue JSON"
+
+lldp_write eth2 6
+known_run 0x1572
+assert_eq "X710 peer with 6 VLAN names WARN" "WARN" "$(sev_of generic.known_issue eth2)"
+lldp_write eth2 5 260
+known_run 0x1572
+assert_eq "X710 peer at the Junos default (5) OK" "OK" "$(sev_of generic.known_issue eth2)"
+assert_eq "X710 OK evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == "peer advertises 5 VLAN names (lldpctl), at or below the Junos default of 5;"* ]] && echo yes)"
+lldp_write eth2 4
+known_run 0x1572
+assert_eq "X710 peer with 4 VLAN names OK" "OK" "$(sev_of generic.known_issue eth2)"
+lldp_write eth2 0 260
+known_run 0x1572
+assert_eq "X710 peer with PVID only: 0 names OK" "OK 0" "$(sev_of generic.known_issue eth2) $(known_field REC_VALUE)"
+# Upper-case hex still matches
+known_run 0X1572
+assert_eq "PCI ID matched case-insensitively" "OK" "$(sev_of generic.known_issue eth2)"
+
+# Not affected, never keyed on the driver
+for DEV in 0x158b 0x159b; do
+    known_run "$DEV"
+    assert_eq "8086:${DEV#0x} gets no known_issue row" "0 no" "${#REC_SEV[@]} $([[ -e "$FIX/lldp_argv" ]] && echo yes || echo no)"
+done
+
+# Peer not observable: N/A (exit code unchanged), with the advisory in the evidence
+printf 'Private flags for eth2:\ndisable-fw-lldp       : off\n' > "$FIX/priv_eth2"
+lldp_write eth2 7
+known_run 0x1572
+assert_eq "firmware LLDP agent on: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+assert_eq "firmware LLDP agent on: lldpctl not run" "no" "$([[ -e "$FIX/lldp_argv" ]] && echo yes || echo no)"
+assert_eq "firmware LLDP agent evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == "PCI 8086:1572 (Intel X710): X710 enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B; exposure not visible from the host: firmware LLDP agent active (disable-fw-lldp: off)"* ]] && echo yes)"
+assert_eq "N/A keeps the exit code" "OK 0" "$(compute_verdict; printf '%s %s' "$VERDICT" "$EXIT_CODE")"
+assert_eq "N/A metrics: PCI ID only" '"pci_id": "8086:1572"' "$(metrics_of generic.known_issue eth2)"
+
+printf 'Private flags for eth2:\ndisable-fw-lldp       : on\n' > "$FIX/priv_eth2"
+TOOL_PATH[lldpctl]=""
+known_run 0x1572
+assert_eq "lldpctl missing: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+assert_eq "lldpctl missing evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == *"exposure not visible from the host: lldpctl not installed" ]] && echo yes)"
+TOOL_PATH[lldpctl]="$LLDPCTL_STUB"
+
+rm -f "$FIX/lldp_eth2"
+known_run 0x1572
+assert_eq "no LLDP neighbour: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+assert_eq "no neighbour evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == *"no LLDP neighbour on eth2" ]] && echo yes)"
+
+printf '1\n' > "$FIX/lldp_rc"
+known_run 0x1572
+assert_eq "lldpctl failure (lldpd down): N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+rm -f "$FIX/lldp_rc"
+
+# lldpctl killed by timeout(1): evidence names the timeout, not lldpd
+# shellcheck disable=SC2329  # reached through TOOL_PATH[timeout]
+timeout_hang() { return "$DEEP_TIMEOUT_RC"; }
+SAVED_TIMEOUT="${TOOL_PATH[timeout]:-}"
+TOOL_PATH[timeout]=timeout_hang
+known_run 0x1572
+assert_eq "lldpctl timeout: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+assert_eq "lldpctl timeout evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == *"exposure not visible from the host: lldpctl timed out after ${LLDP_TIMEOUT}s" ]] && echo yes)"
+TOOL_PATH[timeout]="$SAVED_TIMEOUT"
+
+# Driver without the private flag (not i40e or old kernel): lldpctl decides
+rm -f "$FIX/priv_eth2"
+lldp_write eth2 8
+known_run 0x1572
+assert_eq "no private flags: lldpctl still judged" "WARN" "$(sev_of generic.known_issue eth2)"
+
+# Two neighbours on one port: the larger PDU counts
+lldp_write eth2 3
+{ cat "$FIX/lldp_eth2"; lldp_write eth2 9; cat "$FIX/lldp_eth2"; } > "$FIX/lldp_two"
+mv "$FIX/lldp_two" "$FIX/lldp_eth2"
+known_run 0x1572
+assert_eq "two neighbours: highest name count" "WARN 9" "$(sev_of generic.known_issue eth2) $(known_field REC_VALUE)"
+count_lldp_vlan_names "$(< "$FIX/lldp_eth2")"
+assert_eq "two neighbours counted" "2 9" "$LLDP_NEIGHBOURS $LLDP_VLAN_NAMES"
+# Real capture (Juniper, 5 names per port)
+count_lldp_vlan_names "$(sed -n '/^Interface:    eno1np0/,/^---/p' "$TEST_DIR/../references/lldp-juniper.txt" 2>/dev/null)"
+if [[ -e "$TEST_DIR/../references/lldp-juniper.txt" ]]; then
+    assert_eq "Juniper capture: 1 neighbour, 5 names" "1 5" "$LLDP_NEIGHBOURS $LLDP_VLAN_NAMES"
+fi
+
+# Unreadable PCI ID: N/A
+mv "$SYSFS_PCI/0000:02:00.0/device" "$FIX/device.saved"
+reset_results; check_known_issue 2
+assert_eq "unreadable PCI ID: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+mv "$FIX/device.saved" "$SYSFS_PCI/0000:02:00.0/device"
+
+# Restore the fake sfc card
+printf '0x15b3\n' > "$SYSFS_PCI/0000:02:00.0/vendor"
+printf '0x101f\n' > "$SYSFS_PCI/0000:02:00.0/device"
+rm -f "$FIX/lldp_eth2" "$FIX/priv_eth2" "$FIX/lldp_argv"
+TOOL_PATH[lldpctl]=""
+reset_results
 
 # JSON header carries the window
 assert_eq "json lookback_min" "yes" "$(render_json | grep -q '"lookback_min": 60,' && echo yes)"

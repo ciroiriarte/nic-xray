@@ -13,7 +13,8 @@
 # Requirements:
 #   - Must be run as root (except --help, --version, --check-tools)
 #   - Requires: ethtool, getopt, readlink
-#   - Optional: lspci (NIC vendor/model names), devlink (health reporters)
+#   - Optional: lspci (NIC vendor/model names), devlink (health reporters),
+#               lldpctl (X710 LLDP exposure)
 #
 # Change Log:
 #   - 2026-10-20: Phase 1 skeleton: sysfs discovery with per-ASIC grouping,
@@ -48,6 +49,10 @@
 #   - 2026-10-27: mlx5.deep.rx_peers: a linked port's Rx >= 5 dB below the median of the host's
 #                 other linked ports with the same module is WARN (3 peers needed), so attenuation
 #                 shows before errors start, while Rx is still inside the module's range
+#   - 2026-12-04: generic.known_issue: Intel X710 (PCI 8086:1572) ports whose LLDP peer advertises
+#                 more than the Junos default of 5 VLAN names are WARN (firmware recovery mode on
+#                 LLDP PDUs >= ~1500 B, #57); lldpctl is an optional tool. The look-back also finds
+#                 i40e/ice "Firmware recovery mode detected" messages (generic.fw.recovery, CRIT)
 #
 # Version: 2.16.0
 
@@ -130,6 +135,34 @@ LOOKBACK_OK="ok"
 LOOKBACK_NOTOOL="notool"
 LOOKBACK_ABSENT="absent"
 LOOKBACK_FAILED="failed"
+# Firmware recovery mode (generic.fw.recovery): i40e and ice log this after "PCI-BDF:" when the
+# firmware drops to recovery mode (port functions limited). Found in the look-back window: CRIT
+FW_RECOVERY_MSG="Firmware recovery mode detected"
+
+# Known PCI issues (generic.known_issue, #57): advisories keyed on the PCI vendor:device ID, never
+# on the driver (i40e also drives the XXV710 0x158b, which is not affected). Parallel arrays: ID
+# (lowercase hex, as in sysfs without 0x), short name, advisory, hint, reference. A port whose ID is
+# not listed gets no record. Exposure of every entry is the peer's LLDP VLAN-name count (below)
+KNOWN_ISSUE_PCI_IDS=("8086:1572")
+KNOWN_ISSUE_NAMES=("Intel X710")
+KNOWN_ISSUE_ADVISORY=("X710 enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B")
+KNOWN_ISSUE_HINTS=("Remove transmit-max-vlan-tlv / transmit-max-vlan-name-tlv from this switch port (keep the Junos default)")
+KNOWN_ISSUE_REFS=("https://github.com/ciroiriarte/nic-xray/issues/57")
+# Exposure: VLAN-name entries the peer advertises (lldpctl IFACE). Junos sends at most 5 by default;
+# more means the switch port was configured to send the full list, which grows the LLDP PDU
+JUNOS_DEFAULT_MAX_VLAN_NAMES=5
+# lldpctl VLAN line: "VLAN:  100, pvid: no vlan-100" (ID, PVID flag, optional name); only lines with
+# a name count. One neighbour block starts at each "Interface:" line
+LLDP_VLAN_RE='VLAN:[[:space:]]+([0-9]+),[[:space:]]+pvid:[[:space:]]+(yes|no)([[:space:]]+([^[:space:]].*))?'
+LLDP_NEIGHBOUR_RE='^Interface:'
+# lldpctl time limit (s, via timeout when installed; SIGKILL after JOURNAL_KILL_AFTER)
+LLDP_TIMEOUT=10
+# i40e private flag: "off" means the firmware LLDP agent is active and consumes received LLDP
+# frames, so lldpd never sees the peer and the exposure cannot be observed from the host
+FW_LLDP_PRIV_FLAG="disable-fw-lldp"
+FW_LLDP_AGENT_ON="off"
+# Its line in 'ethtool --show-priv-flags IFACE': "disable-fw-lldp       : off"
+FW_LLDP_FLAG_RE="(^|"$'\n'")${FW_LLDP_PRIV_FLAG}[[:space:]]*:[[:space:]]*([a-z]+)"
 
 # Link state (generic.link.state, #12): IFF_UP bit of sysfs flags and the operstate that means
 # carrier
@@ -311,8 +344,8 @@ DEVLINK_HEALTHY="healthy"
 
 # Tool catalog for --check-tools and JSON capabilities (parallel arrays)
 REQUIRED_CMDS=("ethtool" "getopt" "readlink")
-TOOL_NAMES=("ethtool" "getopt" "readlink" "lspci" "devlink" "ip" "timeout" "journalctl" "mlxlink" "mstlink")
-TOOL_ROLES=("required" "required" "required" "optional" "optional" "optional" "optional" "optional" "optional" "optional")
+TOOL_NAMES=("ethtool" "getopt" "readlink" "lspci" "devlink" "ip" "timeout" "journalctl" "lldpctl" "mlxlink" "mstlink")
+TOOL_ROLES=("required" "required" "required" "optional" "optional" "optional" "optional" "optional" "optional" "optional" "optional")
 TOOL_USES=(
     "Driver/firmware identification, mlx5 counters (ethtool -S)"
     "Command-line parsing"
@@ -321,7 +354,8 @@ TOOL_USES=(
     "devlink health reporter checks"
     "Global addresses for generic.link.state (port in use)"
     "Bounds deep-mode and journal queries (required for -l deep)"
-    "Link-down look-back from the kernel journal (-L/--lookback)"
+    "Link-down and firmware recovery look-back (-L/--lookback)"
+    "X710 LLDP exposure (generic.known_issue, matching ports only)"
     "mlx5 deep mode (-l deep) via NVIDIA MFT (preferred)"
     "mlx5 deep mode (-l deep) via open-source mstflint"
 )
@@ -334,6 +368,7 @@ TOOL_PACKAGES=(
     "iproute2 (iproute on RHEL)"
     "coreutils"
     "systemd"
+    "lldpd"
     "NVIDIA MFT (proprietary, install manually)"
     "mstflint"
 )
@@ -382,7 +417,12 @@ DEEP_RX_PORTS=()
 declare -A DEEP_RX_MILLI=() DEEP_RX_TEXT=() DEEP_RX_MODULE=() DEEP_RX_LINK=()
 # Look-back results: LOOKBACK_DOWNS[IFACE]=link-down messages; state is empty until collected
 declare -A LOOKBACK_DOWNS=()
+# Firmware recovery mode messages per port in the same window: LOOKBACK_FW_RECOVERY[IFACE]=count
+declare -A LOOKBACK_FW_RECOVERY=()
 LOOKBACK_STATE=""
+# Set by count_lldp_vlan_names: LLDP neighbours seen, and the most VLAN names one of them advertises
+LLDP_NEIGHBOURS=0
+LLDP_VLAN_NAMES=0
 LOOKBACK_ERR=""
 # Error from 'devlink port show' (port reporters cannot be mapped to netdevs)
 DL_PORT_ERROR=""
@@ -468,7 +508,8 @@ usage() {
     echo -e "                        0 = single read of totals since boot/driver load (historical;"
     echo -e "                        severity capped at WARN)"
     echo -e " -L, --lookback MIN     Count driver link-down messages in the kernel journal over the last"
-    echo -e "                        MIN minutes, current boot only (default: $DEFAULT_LOOKBACK, max: $MAX_LOOKBACK, 0 = off)"
+    echo -e "                        MIN minutes, current boot only (default: $DEFAULT_LOOKBACK, max: $MAX_LOOKBACK, 0 = off);"
+    echo -e "                        the same read finds firmware recovery mode messages"
     echo -e " -O, --output TYPE      Output format: table (default), csv, or json"
     echo -e " -l, --level LEVEL      basic (default): passive sysfs/ethtool/devlink reads only"
     echo -e "                        deep: also query mlx5 ports with mlxlink or mstlink (-d BDF -m -c only,"
@@ -494,6 +535,12 @@ usage() {
     echo -e " generic.link.flaps     Carrier transitions in window (WARN)"
     echo -e " generic.link.lookback  Link-down messages in the last -L minutes (WARN); $LOOKBACK_CRIT_DOWNS or more while"
     echo -e "                        still flapping in the window (CRIT)"
+    echo -e " generic.fw.recovery    Firmware recovery mode message (i40e/ice) in the last -L minutes (CRIT;"
+    echo -e "                        no row when none)"
+    echo -e " generic.known_issue    Port with a known PCI advisory (Intel X710, 8086:1572: firmware recovery"
+    echo -e "                        mode on large LLDP PDUs): the LLDP peer advertises more than the Junos"
+    echo -e "                        default of $JUNOS_DEFAULT_MAX_VLAN_NAMES VLAN names (WARN), at most $JUNOS_DEFAULT_MAX_VLAN_NAMES (OK); peer not visible:"
+    echo -e "                        no lldpctl, no neighbour, or firmware LLDP agent on (N/A). Other PCI IDs: no row"
     echo -e " mlx5.*                 ConnectX (mlx5_core) ethtool -S counters: RX starvation, NIC discards,"
     echo -e "                        PHY symbol errors / pre-FEC BER, frame errors, PCIe path, datapath faults,"
     echo -e "                        congestion, pause storms, module faults, PHY link-down events."
@@ -2510,8 +2557,40 @@ count_link_downs() {
     done
 }
 
+# Count firmware recovery mode messages per evaluated port in kernel log text on stdin
+# A line counts once, for the port whose PCI function is named by a word equal to "BDF:" when the
+# rest of the line starts with FW_RECOVERY_MSG (the driver logs it per function, not per netdev)
+# Args: name of the associative array to fill (every port gets an entry, 0 when none)
+count_fw_recovery() {
+    local -n _R="$1"
+    local LINE WORD REST IFACE N i
+    local -a WORDS
+    local -A BDF_IFACE=()
+    _R=()
+    for i in "${!PORT_IFACE[@]}"; do
+        _R["${PORT_IFACE[i]}"]=0
+        [[ -n "${BDF_IFACE[${PORT_BDF[i]}]+x}" ]] || BDF_IFACE["${PORT_BDF[i]}"]="${PORT_IFACE[i]}"
+    done
+    while IFS= read -r LINE; do
+        [[ "$LINE" == *"$FW_RECOVERY_MSG"* ]] || continue
+        read -r -a WORDS <<< "$LINE"
+        for (( i = 0; i < ${#WORDS[@]} - 1; i++ )); do
+            WORD="${WORDS[i]}"
+            [[ "$WORD" == *: && -n "${WORD%:}" && -n "${BDF_IFACE[${WORD%:}]+x}" ]] || continue
+            REST="${WORDS[*]:i+1}"
+            if [[ "$REST" == "$FW_RECOVERY_MSG"* ]]; then
+                IFACE="${BDF_IFACE[${WORD%:}]}"
+                N="${_R[$IFACE]}"
+                _R["$IFACE"]=$(( N + 1 ))
+                break
+            fi
+        done
+    done
+}
+
 # Query the kernel journal once for the look-back window and count link-downs per port
-# Sets LOOKBACK_STATE (LOOKBACK_OK/NOTOOL/ABSENT/FAILED), LOOKBACK_ERR and LOOKBACK_DOWNS
+# Sets LOOKBACK_STATE (LOOKBACK_OK/NOTOOL/ABSENT/FAILED), LOOKBACK_ERR, LOOKBACK_DOWNS and
+# LOOKBACK_FW_RECOVERY
 collect_lookback() {
     local OUT ERR RC=0
     local -a CMD=()
@@ -2528,6 +2607,7 @@ collect_lookback() {
     OUT=$(LC_ALL=C "${CMD[@]}" 2>/dev/null) || RC=$?
     if (( RC == 0 )); then
         count_link_downs LOOKBACK_DOWNS <<< "$OUT"
+        count_fw_recovery LOOKBACK_FW_RECOVERY <<< "$OUT"
         LOOKBACK_STATE="$LOOKBACK_OK"
     elif [[ -n "${TOOL_PATH[timeout]:-}" ]] && (( RC == DEEP_TIMEOUT_RC || RC == DEEP_KILLED_RC )); then
         # timeout(1) exit codes, shared with deep mode; checked first, partial output is ignored
@@ -2585,12 +2665,29 @@ check_link_lookback() {
     add_record "port" "$IFACE" "$CHECK" "$N" "link-down/${LOOKBACK}m" "$THRESH" "$SEV" "$EVIDENCE" "$HINT" "$REF" "$METRICS"
 }
 
+# generic.fw.recovery: firmware recovery mode messages for the port's PCI function in the look-back
+# window. An event detector: a record only when the message was found (CRIT: the firmware stays in
+# recovery mode, with port functions limited, until it is recovered)
+check_fw_recovery() {
+    local IDX="$1"
+    local IFACE="${PORT_IFACE[IDX]}" N METRICS=""
+    N="${LOOKBACK_FW_RECOVERY[$IFACE]:-0}"
+    (( N > 0 )) || return 0
+    metric_int recovery_messages "$N"
+    metric_int window_min "$LOOKBACK"
+    add_record "port" "$IFACE" "generic.fw.recovery" "$N" "message/${LOOKBACK}m" ">=1 CRIT" "$SEV_CRIT" \
+        "$N '${PORT_BDF[IDX]}: $FW_RECOVERY_MSG' message(s) in the kernel journal, last $LOOKBACK min (current boot)" \
+        "Firmware is in recovery mode (port functions limited): follow the vendor's firmware recovery procedure; on an Intel X710 see generic.known_issue for the LLDP trigger. 'journalctl -k --since -${LOOKBACK}min' shows when" \
+        "$DESIGN_REF §6.1" "$METRICS"
+}
+
 # Look-back for every port, or one host record when the journal could not be read
 check_lookback() {
     local IDX CHECK="generic.link.lookback" REF="$DESIGN_REF §6.1"
     case "$LOOKBACK_STATE" in
         "$LOOKBACK_OK")
             for IDX in "${!PORT_IFACE[@]}"; do check_link_lookback "$IDX"; done
+            for IDX in "${!PORT_IFACE[@]}"; do check_fw_recovery "$IDX"; done
             ;;
         "$LOOKBACK_NOTOOL")
             add_record "host" "$HOSTNAME" "$CHECK" "-" "" "-" "$SEV_NA" "journalctl not found" \
@@ -2719,6 +2816,88 @@ check_devlink() {
     done
 }
 
+# Count VLAN-name entries per LLDP neighbour in lldpctl text (argument). Sets LLDP_NEIGHBOURS and
+# LLDP_VLAN_NAMES (the most names any one neighbour advertises: each sends its own PDU)
+count_lldp_vlan_names() {
+    local LINE N=0
+    LLDP_NEIGHBOURS=0
+    LLDP_VLAN_NAMES=0
+    while IFS= read -r LINE; do
+        if [[ "$LINE" =~ $LLDP_NEIGHBOUR_RE ]]; then
+            (( ++LLDP_NEIGHBOURS ))
+            N=0
+        elif [[ "$LINE" =~ $LLDP_VLAN_RE && -n "${BASH_REMATCH[4]}" ]]; then
+            (( ++N > LLDP_VLAN_NAMES )) && LLDP_VLAN_NAMES=$N
+        fi
+    done <<< "$1"
+    return 0
+}
+
+# generic.known_issue: a port whose PCI ID has a known advisory (KNOWN_ISSUE_PCI_IDS). The exposure
+# is judged from the peer's LLDP VLAN-name count: above the Junos default WARN, at or below it OK.
+# When the host cannot see the peer's PDUs (firmware LLDP agent active, no lldpctl, no neighbour)
+# the advisory is N/A, never UNKNOWN: its source is outside the host, so the exit code is unchanged
+check_known_issue() {
+    local IDX="$1"
+    local IFACE="${PORT_IFACE[IDX]}" BDF="${PORT_BDF[IDX]}" CHECK="generic.known_issue"
+    local THRESH=">$JUNOS_DEFAULT_MAX_VLAN_NAMES VLAN names WARN"
+    local VENDOR DEVICE ID i K="" OUT RC=0 FLAG ADVISORY HINT REF NOTE METRICS=""
+    local -a CMD=()
+
+    if ! VENDOR=$(read_attr "$SYSFS_PCI/$BDF/vendor") || ! DEVICE=$(read_attr "$SYSFS_PCI/$BDF/device"); then
+        add_record "port" "$IFACE" "$CHECK" "-" "" "$THRESH" "$SEV_NA" "PCI vendor/device ID unreadable ($SYSFS_PCI/$BDF)" \
+            "Known-issue advisories cannot be matched" "$DESIGN_REF §6.1"
+        return
+    fi
+    VENDOR="${VENDOR,,}"
+    DEVICE="${DEVICE,,}"
+    ID="${VENDOR#0x}:${DEVICE#0x}"
+    for i in "${!KNOWN_ISSUE_PCI_IDS[@]}"; do
+        [[ "$ID" == "${KNOWN_ISSUE_PCI_IDS[i]}" ]] && { K="$i"; break; }
+    done
+    [[ -n "$K" ]] || return 0
+    ADVISORY="PCI $ID (${KNOWN_ISSUE_NAMES[K]}): ${KNOWN_ISSUE_ADVISORY[K]}"
+    HINT="${KNOWN_ISSUE_HINTS[K]}"
+    REF="${KNOWN_ISSUE_REFS[K]}"
+    metric_str pci_id "$ID"
+
+    # Firmware LLDP agent (i40e private flag): received LLDP frames never reach lldpd
+    if OUT=$(LC_ALL=C ethtool --show-priv-flags "$IFACE" 2>/dev/null) \
+        && [[ "$OUT" =~ $FW_LLDP_FLAG_RE ]] \
+        && [[ "${BASH_REMATCH[2]}" == "$FW_LLDP_AGENT_ON" ]]; then
+        NOTE="firmware LLDP agent active ($FW_LLDP_PRIV_FLAG: $FW_LLDP_AGENT_ON), lldpd does not see the peer's PDUs"
+    elif [[ -z "${TOOL_PATH[lldpctl]:-}" ]]; then
+        NOTE="lldpctl not installed"
+    else
+        [[ -n "${TOOL_PATH[timeout]:-}" ]] && CMD=("${TOOL_PATH[timeout]}" -k "$JOURNAL_KILL_AFTER" "$LLDP_TIMEOUT")
+        CMD+=("${TOOL_PATH[lldpctl]}" "$IFACE")
+        OUT=$(LC_ALL=C "${CMD[@]}" 2>/dev/null) || RC=$?
+        count_lldp_vlan_names "$OUT"
+        if [[ -n "${TOOL_PATH[timeout]:-}" ]] && (( RC == DEEP_TIMEOUT_RC || RC == DEEP_KILLED_RC )); then
+            NOTE="lldpctl timed out after ${LLDP_TIMEOUT}s"
+        elif (( RC != 0 )); then
+            NOTE="lldpctl exit $RC (lldpd not running?)"
+        elif (( LLDP_NEIGHBOURS == 0 )); then
+            NOTE="no LLDP neighbour on $IFACE"
+        fi
+    fi
+    if [[ -n "$NOTE" ]]; then
+        add_record "port" "$IFACE" "$CHECK" "-" "" "$THRESH" "$SEV_NA" "$ADVISORY; exposure not visible from the host: $NOTE" \
+            "Check the switch port: $HINT" "$REF" "$METRICS"
+        return
+    fi
+
+    metric_int vlan_names "$LLDP_VLAN_NAMES"
+    metric_int vlan_names_limit "$JUNOS_DEFAULT_MAX_VLAN_NAMES"
+    if (( LLDP_VLAN_NAMES > JUNOS_DEFAULT_MAX_VLAN_NAMES )); then
+        add_record "port" "$IFACE" "$CHECK" "$LLDP_VLAN_NAMES" "VLAN names" "$THRESH" "$SEV_WARN" \
+            "peer advertises $LLDP_VLAN_NAMES VLAN names (lldpctl); $ADVISORY" "$HINT" "$REF" "$METRICS"
+    else
+        add_record "port" "$IFACE" "$CHECK" "$LLDP_VLAN_NAMES" "VLAN names" "$THRESH" "$SEV_OK" \
+            "peer advertises $LLDP_VLAN_NAMES VLAN names (lldpctl), at or below the Junos default of $JUNOS_DEFAULT_MAX_VLAN_NAMES; $ADVISORY" "" "$REF" "$METRICS"
+    fi
+}
+
 run_checks() {
     local ASIC IDX
     for ASIC in "${ASIC_IDS[@]}"; do
@@ -2729,6 +2908,7 @@ run_checks() {
     for IDX in "${!PORT_IFACE[@]}"; do
         check_link_flaps "$IDX"
         check_link_state "$IDX"
+        check_known_issue "$IDX"
     done
     check_lookback
     check_devlink

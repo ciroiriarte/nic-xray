@@ -101,7 +101,10 @@ query per run, bounded by
 .BR timeout (1)
 when available. Only the current boot is searched, the same lifetime as the
 .I carrier_down_count
-shown as context. See
+shown as context. The same query also finds firmware recovery mode messages
+(see
+.BR generic.fw.recovery ).
+See
 .BR generic.link.lookback .
 .TP
 .BR \-O ", " \-\-output " \fIFORMAT\fP"
@@ -229,6 +232,40 @@ yields a lower count, not an error. Without
 or with no kernel journal for the current boot (containers, journald
 disabled), a single host row reports N/A; a failed or timed-out query reports
 UNKNOWN. Never reported as 0 when the journal could not be read.
+.TP
+.B generic.fw.recovery
+"Firmware recovery mode detected" (i40e, ice) logged for the port's PCI function
+("BDF:" followed by the message) in the same journal window \(-> CRIT, also in
+absolute mode: the firmware stays in recovery mode, with port functions limited,
+until it is recovered. An event detector: a row only when the message is found,
+none otherwise.
+.TP
+.B generic.known_issue
+A port whose PCI vendor:device ID has a known advisory. The match is on the PCI
+ID, never on the driver. One entry today: Intel X710
+.RB ( 8086:1572 ),
+which enters firmware recovery mode on received LLDP PDUs of about 1500 bytes
+or more (the XXV710, 8086:158b, and the E810, 8086:159b, were tested and are not
+affected). The exposure is the number of VLAN-name entries the LLDP peer
+advertises
+.RB ( "lldpctl IFACE" ,
+run on matching ports only): Junos sends at most 5 by default, so more than 5
+means the switch port sends the full list
+.RB ( transmit\-max\-vlan\-tlv " or " transmit\-max\-vlan\-name\-tlv )
+\(-> WARN; 5 or fewer \(-> OK. When the peer cannot be seen from the host \(->
+N/A, with the advisory in the evidence: the i40e firmware LLDP agent is active
+.RB ( "ethtool \-\-show\-priv\-flags" " shows " "disable\-fw\-lldp: off" ;
+it consumes received LLDP frames, so lldpd never sees them),
+.BR lldpctl (8)
+is not installed or fails (lldpd not running), or the port has no LLDP
+neighbour. N/A does not change the exit code. Ports with other PCI IDs get no
+row; an unreadable PCI ID gives N/A.
+The VLAN-name count is a proxy calibrated for the Junos
+.B transmit\-max\-vlan\-tlv
+default of 5; it does not measure the PDU size, so other TLVs that grow the PDU
+are not seen. A hung lldpd makes each matching port wait up to
+.B LLDP_TIMEOUT
+seconds (default 10) before it is reported N/A (lldpctl timed out).
 .SS mlx5_core (NVIDIA ConnectX), from ethtool \-S
 Evaluated on physical functions only. Each rule lists counters whose growth
 escalates to WARN or CRIT, and context counters that are only shown.
@@ -455,6 +492,13 @@ carrier_changes (counter).
 .B generic.link.lookback
 link_downs, window_min, carrier_down_count.
 .TP
+.B generic.fw.recovery
+recovery_messages, window_min.
+.TP
+.B generic.known_issue
+pci_id; vlan_names (the most any LLDP neighbour advertises) and vlan_names_limit
+(5) when the peer is visible.
+.TP
 .B mlx5.*
 every counter of the rule by its ethtool name (counter), outbound_pci_stalled_rd_pct,
 outbound_pci_stalled_wr_pct and outbound_pci_buffer_overflow_pct (mlx5.pcie.path
@@ -506,6 +550,11 @@ and
 .BR timeout (1)
 (coreutils): required for
 .BR "\-l deep" .
+.IP \(bu 2
+.BR lldpctl (8)
+(lldpd): LLDP peer VLAN-name count for
+.B generic.known_issue
+on Intel X710 ports; without it that check is N/A.
 .IP \(bu 2
 mstflint (distribution package) or NVIDIA MFT: deep mode on ConnectX cards.
 MFT is proprietary and must be installed manually; it is never bundled or
@@ -593,6 +642,7 @@ Ciro Iriarte <ciro.iriarte+software@gmail.com>
 .BR ethtool (8),
 .BR devlink (8),
 .BR journalctl (1),
+.BR lldpctl (8),
 .BR lspci (8),
 .BR mlxlink (1),
 .BR mstlink (1),
