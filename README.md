@@ -1012,27 +1012,27 @@ With `-l deep`, each ConnectX physical function gets exactly one query: `timeout
 
 ### 📸 Output examples
 
-All samples are real captures with hostnames obfuscated (see [`samples/`](samples/)), taken with nic-health 2.11.0; the version in their banners follows each release. Later versions add rows and evidence fields (for example `generic.link.state`, `generic.link.lookback`, and `Raw Physical Errors Per Lane` in `mlx5.deep.ber`).
+All samples are real captures with hostnames obfuscated (see [`samples/`](samples/)), taken with nic-health 2.16.0 on 2026-12-05.
 
 **Healthy host** (Intel 82599ES):
 
 ```
-🩺 nic-health.sh 2.16.0  host server-02.example.net  2026-10-20T17:46:28Z  window 5.02s
+🩺 nic-health.sh 2.16.0  host server-02.example.net  2026-12-05T13:48:28Z  window 5.02s  lookback 60m
 
 Hardware
-  0000:05:00  Intel Corporation 82599ES 10-Gigabit SFI/SFP+ Network Connection  (ixgbe, fw 0x800009e1, 1.3227.0)
+  0000:06:00  Intel Corporation 82599ES 10-Gigabit SFI/SFP+ Network Connection  (ixgbe, fw 0x800009e1, 1.3227.0)
     └─ ens6f0 (up)  ens6f1 (down)
 
 Checks
-  ✅ No problems found in 6 checks (-a/--all lists them)
+  ✅ No problems found in 10 checks (-a/--all lists them)
 
-Summary: ✅ 5 OK   ⚠️ 0 WARN   ❌ 0 CRIT   ❔ 0 UNKNOWN   ➖ 1 N/A   → OK (exit 0)
+Summary: ✅ 8 OK   ⚠️ 0 WARN   ❌ 0 CRIT   ❔ 0 UNKNOWN   ➖ 2 N/A   → OK (exit 0)
 ```
 
-**Host with a live fault** (4× ConnectX-6 Lx, 25G AOC links running without FEC; growing uncorrectable symbol errors on four ports):
+**Host with a live fault** (4× ConnectX-6 Lx, 25G AOC links running without FEC, so no pre-FEC BER: symbol errors grew during the window on three ports; a fourth is flagged from its average since boot):
 
 ```
-🩺 nic-health.sh 2.16.0  host server-01.example.net  2026-10-20T17:45:47Z  window 5.55s
+🩺 nic-health.sh 2.16.0  host server-01.example.net  2026-12-05T13:48:29Z  window 5.56s  lookback 60m
 
 Hardware
   0000:01:00  Mellanox Technologies MT2894 Family [ConnectX-6 Lx]  (mlx5_core, fw 26.47.1026 (LNV0000000036))
@@ -1045,43 +1045,43 @@ Hardware
     └─ ens4f0np0 (up)  ens4f1np1 (up)
 
 Checks
-  SEVERITY  SCOPE  TARGET      CHECK              VALUE                                                       THRESHOLD                        HINT
-  CRIT      port   ens1f0np0   mlx5.phy.errors    rx_symbol_err_phy=+94 rx_pcs_symbol_err_phy=+94 per window  >0 CRIT, pre-FEC BER>1e-06 WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
-  WARN      port   ens1f0np0   mlx5.frame.errors  rx_crc_errors_phy=+94 per window                            >0 WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
-  CRIT      port   ens13f1np1  mlx5.phy.errors    rx_symbol_err_phy=+7 rx_pcs_symbol_err_phy=+7 per window    >0 CRIT, pre-FEC BER>1e-06 WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
-  WARN      port   ens13f1np1  mlx5.frame.errors  rx_crc_errors_phy=+7 per window                             >0 WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
-  CRIT      port   ens5f0np0   mlx5.phy.errors    rx_symbol_err_phy=+3 rx_pcs_symbol_err_phy=+3 per window    >0 CRIT, pre-FEC BER>1e-06 WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
-  WARN      port   ens5f0np0   mlx5.frame.errors  rx_crc_errors_phy=+3 per window                             >0 WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
-  CRIT      port   ens4f1np1   mlx5.phy.errors    rx_symbol_err_phy=+2 rx_pcs_symbol_err_phy=+2 per window    >0 CRIT, pre-FEC BER>1e-06 WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
-  WARN      port   ens4f1np1   mlx5.frame.errors  rx_crc_errors_phy=+2 per window                             >0 WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
-  140 OK/N/A rows hidden (-a/--all to show)
+  SEVERITY  SCOPE  TARGET      CHECK              VALUE                                                                                                    THRESHOLD                                            HINT
+  CRIT      port   ens1f0np0   mlx5.phy.errors    rx_symbol_err_phy=+85 rx_pcs_symbol_err_phy=+85 pre-FEC BER n/a (FEC Off) per window                     >0 CRIT, pre-FEC BER>1e-06 WARN, history>=60/h WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
+  WARN      port   ens1f0np0   mlx5.frame.errors  rx_crc_errors_phy=+87 per window                                                                         >0 WARN, history>=60/h WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
+  CRIT      port   ens13f1np1  mlx5.phy.errors    rx_symbol_err_phy=+12 rx_pcs_symbol_err_phy=+12 pre-FEC BER n/a (FEC Off) per window                     >0 CRIT, pre-FEC BER>1e-06 WARN, history>=60/h WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
+  WARN      port   ens13f1np1  mlx5.frame.errors  rx_crc_errors_phy=+12 per window                                                                         >0 WARN, history>=60/h WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
+  WARN      port   ens5f0np0   mlx5.phy.errors    history: rx_symbol_err_phy ~554/h rx_pcs_symbol_err_phy ~554/h pre-FEC BER n/a (FEC Off) avg since boot  >0 CRIT, pre-FEC BER>1e-06 WARN, history>=60/h WARN  None in this 5s window, but high totals since boot: bursty errors or a past incident. Watch with -I 60 or longer, or -l deep for the link BER; the totals only reset at driver reload or reboot. Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
+  WARN      port   ens5f0np0   mlx5.frame.errors  history: rx_crc_errors_phy ~554/h avg since boot                                                         >0 WARN, history>=60/h WARN                          None in this 5s window, but high totals since boot: bursty errors or a past incident. Watch with -I 60 or longer, or -l deep for the link BER; the totals only reset at driver reload or reboot. Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
+  CRIT      port   ens4f1np1   mlx5.phy.errors    rx_symbol_err_phy=+4 rx_pcs_symbol_err_phy=+4 pre-FEC BER n/a (FEC Off) per window                       >0 CRIT, pre-FEC BER>1e-06 WARN, history>=60/h WARN  Active FEC is Off at 25000 Mb/s: links at 25G and above normally rely on RS-FEC to correct routine bit errors; check that FEC matches on both ends. Uncorrectable symbol errors: traffic is being lost; clean/replace the optic or cable, check peer port and FEC mode
+  WARN      port   ens4f1np1   mlx5.frame.errors  rx_crc_errors_phy=+4 per window                                                                          >0 WARN, history>=60/h WARN                          Frame errors: CRC/fragments/jabbers point to cabling or optics; oversize frames to an MTU mismatch with the peer
+  156 OK/N/A rows hidden (-a/--all to show)
 
-Summary: ✅ 140 OK   ⚠️ 4 WARN   ❌ 4 CRIT   ❔ 0 UNKNOWN   ➖ 0 N/A   → CRIT (exit 2)
+Summary: ✅ 156 OK   ⚠️ 5 WARN   ❌ 3 CRIT   ❔ 0 UNKNOWN   ➖ 0 N/A   → CRIT (exit 2)
 ```
 
 **Deep mode** on the same host (deep rows only): the modules are specified for FEC operation, but every link runs without it, and the effective BER since the last counter clear is above 1E-12 on the erroring ports:
 
 ```
-  SEVERITY  SCOPE  TARGET      CHECK              VALUE                                                       THRESHOLD                        HINT
-  WARN      port   ens1f0np0   mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens1f0np0   mlx5.deep.ber      effective 5E-10 raw 5E-10                                   effective<1E-12                  Average since the last counter clear (71744.6 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
-  WARN      port   ens1f1np1   mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens13f0np0  mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens13f1np1  mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens13f1np1  mlx5.deep.ber      effective 8E-11 raw 8E-11                                   effective<1E-12                  Average since the last counter clear (71744.8 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
-  WARN      port   ens5f0np0   mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens5f0np0   mlx5.deep.ber      effective 6E-12 raw 6E-12                                   effective<1E-12                  Average since the last counter clear (71744.6 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
-  WARN      port   ens5f1np1   mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens4f0np0   mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens4f1np1   mlx5.deep.fec      link: No FEC                                                module FEC = link FEC            Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
-  WARN      port   ens4f1np1   mlx5.deep.ber      effective 3E-11 raw 3E-11                                   effective<1E-12                  Average since the last counter clear (71744.7 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
-Summary: ✅ 160 OK   ⚠️ 16 WARN   ❌ 4 CRIT   ❔ 0 UNKNOWN   ➖ 0 N/A   → CRIT (exit 2)
+  SEVERITY  SCOPE  TARGET      CHECK              VALUE                                                                                                      THRESHOLD                                            HINT
+  WARN      port   ens1f0np0   mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens1f0np0   mlx5.deep.ber      effective 5E-10 raw 5E-10                                                                                  effective<1E-12                                      Average since the last counter clear (130339.2 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
+  WARN      port   ens1f1np1   mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens13f0np0  mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens13f1np1  mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens13f1np1  mlx5.deep.ber      effective 9E-11 raw 9E-11                                                                                  effective<1E-12                                      Average since the last counter clear (130339.6 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
+  WARN      port   ens5f0np0   mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens5f0np0   mlx5.deep.ber      effective 7E-12 raw 7E-12                                                                                  effective<1E-12                                      Average since the last counter clear (130339.1 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
+  WARN      port   ens5f1np1   mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens4f0np0   mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens4f1np1   mlx5.deep.fec      link: No FEC                                                                                               module FEC = link FEC                                Module is specified for operation with FEC but the link runs without it: enable RS-FEC on both ends (NIC and switch port)
+  WARN      port   ens4f1np1   mlx5.deep.ber      effective 3E-11 raw 3E-11                                                                                  effective<1E-12                                      Average since the last counter clear (130339.4 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing
+Summary: ✅ 184 OK   ⚠️ 17 WARN   ❌ 3 CRIT   ❔ 0 UNKNOWN   ➖ 0 N/A   → CRIT (exit 2)
 ```
 
 **JSON** (one result; the full document also carries `summary`, `verdict`, `exit_code`, `capabilities` and `asics`):
 
 ```json
-{"severity": "WARN", "scope": "port", "target": "ens1f0np0", "check_id": "mlx5.deep.ber", "value": "effective 5E-10 raw 5E-10", "unit": "", "threshold": "effective<1E-12", "evidence": "Effective Physical BER=5E-10 Raw Physical BER=5E-10 Effective Physical Errors=61196801 Link Down Counter=0 since 71744.8 min", "hint": "Average since the last counter clear (71744.8 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing", "ref": "docs/design/nic-health.md §7"}
+{"severity": "WARN", "scope": "port", "target": "ens1f0np0", "check_id": "mlx5.deep.ber", "value": "effective 5E-10 raw 5E-10", "unit": "", "threshold": "effective<1E-12", "evidence": "Effective Physical BER=5E-10 Raw Physical BER=5E-10 Effective Physical Errors=114622425 Raw Physical Errors Per Lane=114622425 Link Down Counter=0 since 130339.4 min", "hint": "Average since the last counter clear (130339.4 min) exceeds 1E-12: clean/replace the optic or cable, check FEC; mlx5.phy.errors shows whether errors are still growing", "ref": "docs/design/nic-health.md §7", "metrics": {"effective_ber": 5e-10, "raw_ber": 5e-10, "effective_errors": 114622425, "raw_errors_per_lane": [114622425], "link_down_counter": 0, "since_clear_min": 130339.4}}
 ```
 
 Bash completion: `completions/nic-health.bash` (installed with `make install-completion`, see [Bash completion](#bash-completion)).
