@@ -48,7 +48,9 @@ Checks:
  generic.link.lookback  Link-down messages in the last -L minutes (WARN); 3 or more while
                         still flapping in the window (CRIT)
  generic.fw.recovery    Firmware recovery mode message (i40e/ice) in the last -L minutes (CRIT;
-                        no row when none)
+                        no row when none). A PCI function without a network interface (ice in
+                        recovery mode, or gone) gets its own row, scope asic, target the BDF,
+                        also with -i (no interface can select it)
  generic.known_issue    Port with a known PCI advisory (Intel X710, 8086:1572: firmware recovery
                         mode on large LLDP PDUs): the LLDP peer advertises more than the Junos
                         default of 5 VLAN names (WARN), at most 5 (OK); peer not visible:
