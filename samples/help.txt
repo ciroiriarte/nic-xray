@@ -15,6 +15,10 @@ Description:
 Options:
  -l, --lacp          Show LACP Aggregator ID and Partner MAC per interface
  -t, --vlan          Show VLAN tagging information (from LLDP)
+                     * marks a possibly truncated list: a single Juniper peer
+                     advertising exactly 5 VLAN names (the Junos default limit)
+                     CSV adds 'VLAN Possibly Truncated' (yes/no); JSON adds
+                     "vlan_possibly_truncated" (true/false)
  -b, --bmac          Show the Bond MAC: the bond's 802.3ad (LACP) system MAC
                      N/A outside an 802.3ad bond
  -o, --optics        Show SFP/QSFP transceiver diagnostics (Tx/Rx power, health)

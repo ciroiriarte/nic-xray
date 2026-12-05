@@ -655,38 +655,39 @@ sudo nic-xray.sh --no-color        # Disable color output
 
 ## 📸 Output Examples
 
-> MAC addresses and hostnames below are obfuscated. Full sample files are available in [`samples/`](samples/).
+> Real captures from one lab host (Dell R740, Intel X710 and XXV710 in LACP bonds to two Juniper QFX leaves), taken with nic-xray 2.16.0. MAC addresses, hostnames and serial numbers are obfuscated. Full sample files are in [`samples/`](samples/); long outputs are cut at `...`.
 
 ### Default table
 
 ```
 $ sudo nic-xray.sh
-Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Switch Name             Port Name          Port Descr
-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0000:19:00.0   i40e        9.50 0x8000f25e 23.0.8   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         switch-01.example.net   ifname xe-0/0/2    xe-0/0/2
-0000:19:00.1   i40e        9.50 0x8000f25e 23.0.8   eno2np1     XX:XX:XX:XX:XX:02   9100   up     10000Mb/s (Full)   bond1         switch-01.example.net   ifname xe-0/0/3    xe-0/0/3
-0000:19:00.2   i40e        9.50 0x8000f25e 23.0.8   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)          None                                                     N/A
-0000:19:00.3   i40e        9.50 0x8000f25e 23.0.8   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)          None                                                     N/A
-0000:5e:00.0   i40e        9.50 0x8000f251 23.0.8   ens3f0np0   XX:XX:XX:XX:XX:05   9100   up     25000Mb/s (Full)   bond2         switch-01.example.net   ifname et-0/0/38   et-0/0/38
-0000:5e:00.1   i40e        9.50 0x8000f251 23.0.8   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         switch-01.example.net   ifname et-0/0/39   et-0/0/39
-0000:86:00.0   i40e        9.50 0x8000f25d 23.0.8   ens5f0np0   XX:XX:XX:XX:XX:07   9100   up     10000Mb/s (Full)   bond0         switch-02.example.net   ifname xe-0/0/2    xe-0/0/2
-0000:86:00.1   i40e        9.50 0x8000f25d 23.0.8   ens5f1np1   XX:XX:XX:XX:XX:08   9100   up     10000Mb/s (Full)   bond1         switch-02.example.net   ifname xe-0/0/3    xe-0/0/3
-0000:86:00.2   i40e        9.50 0x8000f25d 23.0.8   ens5f2np2   XX:XX:XX:XX:XX:09   1500   down   N/A (N/A)          None                                                     N/A
-0000:86:00.3   i40e        9.50 0x8000f25d 23.0.8   ens5f3np3   XX:XX:XX:XX:XX:0a   1500   down   N/A (N/A)          None                                                     N/A
-0000:d8:00.0   i40e        9.50 0x8000f251 23.0.8   ens8f0np0   XX:XX:XX:XX:XX:0b   9100   up     25000Mb/s (Full)   bond2         switch-02.example.net   ifname et-0/0/38   et-0/0/38
-0000:d8:00.1   i40e        9.50 0x8000f251 23.0.8   ens8f1np1   XX:XX:XX:XX:XX:0c   9100   up     25000Mb/s (Full)   bond3         switch-02.example.net   ifname et-0/0/39   et-0/0/39
-1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   up     425Mb/s (Half)     None                                                     N/A
+Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Switch Name                   Port Name          Port Descr
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0000:19:00.0   i40e        9.56 0x80010165 25.0.4   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         switch-01.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+0000:19:00.1   i40e        9.56 0x80010165 25.0.4   eno2np1     XX:XX:XX:XX:XX:02   9100   up     10000Mb/s (Full)   bond1         switch-01.site1.example.net   ifname xe-0/0/3    xe-0/0/3
+0000:19:00.2   i40e        9.56 0x80010165 25.0.4   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)          None                                                           N/A
+0000:19:00.3   i40e        9.56 0x80010165 25.0.4   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)          None                                                           N/A
+0000:5e:00.0   i40e        9.56 0x8001015a 25.0.4   ens3f0np0   XX:XX:XX:XX:XX:05   9100   up     25000Mb/s (Full)   bond2         switch-01.site1.example.net   ifname et-0/0/38   et-0/0/38
+0000:5e:00.1   i40e        9.56 0x8001015a 25.0.4   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         switch-01.site1.example.net   ifname et-0/0/39   et-0/0/39
+0000:86:00.0   i40e        9.56 0x8001015c 25.0.4   ens5f0np0   XX:XX:XX:XX:XX:07   9100   up     10000Mb/s (Full)   bond0         switch-02.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+0000:86:00.1   i40e        9.56 0x8001015c 25.0.4   ens5f1np1   XX:XX:XX:XX:XX:08   9100   up     10000Mb/s (Full)   bond1         switch-02.site1.example.net   ifname xe-0/0/3    xe-0/0/3
+0000:86:00.2   i40e        9.56 0x8001015c 25.0.4   ens5f2np2   XX:XX:XX:XX:XX:09   1500   down   N/A (N/A)          None                                                           N/A
+0000:86:00.3   i40e        9.56 0x8001015c 25.0.4   ens5f3np3   XX:XX:XX:XX:XX:0a   1500   down   N/A (N/A)          None                                                           N/A
+0000:d8:00.0   i40e        9.56 0x8001015a 25.0.4   ens8f0np0   XX:XX:XX:XX:XX:0b   9100   up     25000Mb/s (Full)   bond2         switch-02.site1.example.net   ifname et-0/0/38   et-0/0/38
+0000:d8:00.1   i40e        9.56 0x8001015a 25.0.4   ens8f1np1   XX:XX:XX:XX:XX:0c   9100   up     25000Mb/s (Full)   bond3         switch-02.site1.example.net   ifname et-0/0/39   et-0/0/39
+1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   down   425Mb/s (N/A)      None                                                           N/A
 ```
 
 ### All columns with separators
 
 ```
 $ sudo nic-xray.sh --all -s
-NUMA │ PCI Slot    │ NIC Vendor        │ NIC Model                                  │ Device       │ Driver    │ Firmware               │ Interface │ MAC Address       │ MTU  │ Link │ Speed/Duplex     │ Parent Bond │ Bond MAC          │ LACP Status                    │ VLAN                 │ SFP Type   │ Optics Tx │ Optics Rx    │ Switch Name           │ Port Name        │ Port Descr
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0    │ Embedded    │ Intel Corporation │ Ethernet Controller X710 for 10GbE SFP+    │ 0000:19:00.0 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno1np0   │ XX:XX:XX:XX:XX:01 │ 9100 │ up   │ 10000Mb/s (Full) │ bond0       │ XX:XX:XX:XX:XX:01 │ AggID:1 Peer:AA:BB:CC:DD:EE:01 │ 100;101;102;110;111* │ 10GBASE-SR │ -2.38 OK  │ -2.98 OK     │ switch-01.example.net │ ifname xe-0/0/2  │ xe-0/0/2
-     │             │                   │                                            │ 0000:19:00.1 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno2np1   │ XX:XX:XX:XX:XX:02 │ 9100 │ up   │ 10000Mb/s (Full) │ bond1       │ XX:XX:XX:XX:XX:02 │ AggID:1 Peer:AA:BB:CC:DD:EE:02 │ 200;201;202;211;212* │ 25GBASE-SR │ -1.09 OK  │ -2.84 OK     │ switch-01.example.net │ ifname xe-0/0/3  │ xe-0/0/3
-     │             │                   │                                            │ 0000:19:00.2 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno3np2   │ XX:XX:XX:XX:XX:03 │ 1500 │ down │ N/A (N/A)        │ None        │ N/A               │ N/A                            │ N/A                 │ 10GBASE-SR │ -2.45 OK  │ -26.78 ALARM │                       │                  │ N/A
+NUMA │ PCI Slot    │ NIC Vendor        │ NIC Model                                  │ Device       │ Driver    │ Firmware               │ Interface │ MAC Address       │ MTU  │ Link │ Speed/Duplex     │ Parent Bond │ Bond MAC          │ LACP Status                    │ VLAN                 │ SFP Type   │ Optics Tx │ Optics Rx    │ Switch Name                 │ Port Name        │ Port Descr
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0    │ Embedded    │ Intel Corporation │ Ethernet Controller X710 for 10GbE SFP+    │ 0000:19:00.0 │ i40e      │ 9.56 0x80010165 25.0.4 │ eno1np0   │ XX:XX:XX:XX:XX:01 │ 9100 │ up   │ 10000Mb/s (Full) │ bond0       │ XX:XX:XX:XX:XX:01 │ AggID:1 Peer:AA:BB:CC:DD:EE:01 │ 100;101;102;110;111* │ 10GBASE-SR │ -2.37 OK  │ -2.96 OK     │ switch-01.site1.example.net │ ifname xe-0/0/2  │ xe-0/0/2
+0    │ Embedded    │ Intel Corporation │ Ethernet Controller X710 for 10GbE SFP+    │ 0000:19:00.1 │ i40e      │ 9.56 0x80010165 25.0.4 │ eno2np1   │ XX:XX:XX:XX:XX:02 │ 9100 │ up   │ 10000Mb/s (Full) │ bond1       │ XX:XX:XX:XX:XX:02 │ AggID:1 Peer:AA:BB:CC:DD:EE:02 │ 200;201;202;211;212* │ 25GBASE-SR │ -1.18 OK  │ -2.84 OK     │ switch-01.site1.example.net │ ifname xe-0/0/3  │ xe-0/0/3
+0    │ Embedded    │ Intel Corporation │ Ethernet Controller X710 for 10GbE SFP+    │ 0000:19:00.2 │ i40e      │ 9.56 0x80010165 25.0.4 │ eno3np2   │ XX:XX:XX:XX:XX:03 │ 1500 │ down │ N/A (N/A)        │ None        │ N/A               │ N/A                            │ N/A                  │ 10GBASE-SR │ -2.49 OK  │ -26.78 ALARM │                             │                  │ N/A
+0    │ PCIe Slot 3 │ Intel Corporation │ Ethernet Controller XXV710 for 25GbE SFP28 │ 0000:5e:00.0 │ i40e      │ 9.56 0x8001015a 25.0.4 │ ens3f0np0 │ XX:XX:XX:XX:XX:05 │ 9100 │ up   │ 25000Mb/s (Full) │ bond2       │ XX:XX:XX:XX:XX:05 │ AggID:1 Peer:AA:BB:CC:DD:EE:03 │ 501                  │ 25GBASE-SR │ -3.00 OK  │ -2.36 OK     │ switch-01.site1.example.net │ ifname et-0/0/38 │ et-0/0/38
 ...
 
 * possibly truncated (Junos default: 5 VLAN names)
@@ -696,56 +697,58 @@ NUMA │ PCI Slot    │ NIC Vendor        │ NIC Model                        
 
 ```
 $ sudo nic-xray.sh --filter-link down
-Device         Driver   Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex   Parent Bond   Switch Name   Port Name   Port Descr
-----------------------------------------------------------------------------------------------------------------------------------------------------------------
-0000:19:00.2   i40e     9.50 0x8000f25e 23.0.8   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)      None                                    N/A
-0000:19:00.3   i40e     9.50 0x8000f25e 23.0.8   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)      None                                    N/A
-0000:86:00.2   i40e     9.50 0x8000f25d 23.0.8   ens5f2np2   XX:XX:XX:XX:XX:09   1500   down   N/A (N/A)      None                                    N/A
-0000:86:00.3   i40e     9.50 0x8000f25d 23.0.8   ens5f3np3   XX:XX:XX:XX:XX:0a   1500   down   N/A (N/A)      None                                    N/A
+Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex    Parent Bond   Switch Name   Port Name   Port Descr
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0000:19:00.2   i40e        9.56 0x80010165 25.0.4   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)       None                                    N/A
+0000:19:00.3   i40e        9.56 0x80010165 25.0.4   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)       None                                    N/A
+0000:86:00.2   i40e        9.56 0x8001015c 25.0.4   ens5f2np2   XX:XX:XX:XX:XX:09   1500   down   N/A (N/A)       None                                    N/A
+0000:86:00.3   i40e        9.56 0x8001015c 25.0.4   ens5f3np3   XX:XX:XX:XX:XX:0a   1500   down   N/A (N/A)       None                                    N/A
+1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   down   425Mb/s (N/A)   None                                    N/A
 ```
 
 ### Physical topology
 
 ```
 $ sudo nic-xray.sh --physical
-NUMA   PCI Slot      NIC Vendor          NIC Model                                    Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Switch Name             Port Name          Port Descr
-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.0   i40e        9.50 0x8000f25e 23.0.8   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         switch-01.example.net   ifname xe-0/0/2    xe-0/0/2
-                                                                                      0000:19:00.1   i40e        9.50 0x8000f25e 23.0.8   eno2np1     XX:XX:XX:XX:XX:02   9100   up     10000Mb/s (Full)   bond1         switch-01.example.net   ifname xe-0/0/3    xe-0/0/3
-                                                                                      0000:19:00.2   i40e        9.50 0x8000f25e 23.0.8   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)          None                                                     N/A
-                                                                                      0000:19:00.3   i40e        9.50 0x8000f25e 23.0.8   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)          None                                                     N/A
-       PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.0   i40e        9.50 0x8000f251 23.0.8   ens3f0np0   XX:XX:XX:XX:XX:05   9100   up     25000Mb/s (Full)   bond2         switch-01.example.net   ifname et-0/0/38   et-0/0/38
-                                                                                      0000:5e:00.1   i40e        9.50 0x8000f251 23.0.8   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         switch-01.example.net   ifname et-0/0/39   et-0/0/39
-1      PCIe Slot 5   Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:86:00.0   i40e        9.50 0x8000f25d 23.0.8   ens5f0np0   XX:XX:XX:XX:XX:07   9100   up     10000Mb/s (Full)   bond0         switch-02.example.net   ifname xe-0/0/2    xe-0/0/2
-                                                                                      0000:86:00.1   i40e        9.50 0x8000f25d 23.0.8   ens5f1np1   XX:XX:XX:XX:XX:08   9100   up     10000Mb/s (Full)   bond1         switch-02.example.net   ifname xe-0/0/3    xe-0/0/3
-                                                                                      0000:86:00.2   i40e        9.50 0x8000f25d 23.0.8   ens5f2np2   XX:XX:XX:XX:XX:09   1500   down   N/A (N/A)          None                                                     N/A
-                                                                                      0000:86:00.3   i40e        9.50 0x8000f25d 23.0.8   ens5f3np3   XX:XX:XX:XX:XX:0a   1500   down   N/A (N/A)          None                                                     N/A
-       PCIe Slot 8   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:d8:00.0   i40e        9.50 0x8000f251 23.0.8   ens8f0np0   XX:XX:XX:XX:XX:0b   9100   up     25000Mb/s (Full)   bond2         switch-02.example.net   ifname et-0/0/38   et-0/0/38
-                                                                                      0000:d8:00.1   i40e        9.50 0x8000f251 23.0.8   ens8f1np1   XX:XX:XX:XX:XX:0c   9100   up     25000Mb/s (Full)   bond3         switch-02.example.net   ifname et-0/0/39   et-0/0/39
-N/A    1-14.3:1      Unknown             Unknown                                      1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   up     425Mb/s (Half)     None                                                     N/A
+NUMA   PCI Slot      NIC Vendor          NIC Model                                    Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Switch Name                   Port Name          Port Descr
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+N/A    1-14.3:1      Unknown             Unknown                                      1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   down   425Mb/s (N/A)      None                                                           N/A
+0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.0   i40e        9.56 0x80010165 25.0.4   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         switch-01.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.1   i40e        9.56 0x80010165 25.0.4   eno2np1     XX:XX:XX:XX:XX:02   9100   up     10000Mb/s (Full)   bond1         switch-01.site1.example.net   ifname xe-0/0/3    xe-0/0/3
+0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.2   i40e        9.56 0x80010165 25.0.4   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)          None                                                           N/A
+0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.3   i40e        9.56 0x80010165 25.0.4   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)          None                                                           N/A
+0      PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.0   i40e        9.56 0x8001015a 25.0.4   ens3f0np0   XX:XX:XX:XX:XX:05   9100   up     25000Mb/s (Full)   bond2         switch-01.site1.example.net   ifname et-0/0/38   et-0/0/38
+0      PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.1   i40e        9.56 0x8001015a 25.0.4   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         switch-01.site1.example.net   ifname et-0/0/39   et-0/0/39
+1      PCIe Slot 5   Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:86:00.0   i40e        9.56 0x8001015c 25.0.4   ens5f0np0   XX:XX:XX:XX:XX:07   9100   up     10000Mb/s (Full)   bond0         switch-02.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+1      PCIe Slot 5   Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:86:00.1   i40e        9.56 0x8001015c 25.0.4   ens5f1np1   XX:XX:XX:XX:XX:08   9100   up     10000Mb/s (Full)   bond1         switch-02.site1.example.net   ifname xe-0/0/3    xe-0/0/3
+1      PCIe Slot 5   Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:86:00.2   i40e        9.56 0x8001015c 25.0.4   ens5f2np2   XX:XX:XX:XX:XX:09   1500   down   N/A (N/A)          None                                                           N/A
+1      PCIe Slot 5   Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:86:00.3   i40e        9.56 0x8001015c 25.0.4   ens5f3np3   XX:XX:XX:XX:XX:0a   1500   down   N/A (N/A)          None                                                           N/A
+1      PCIe Slot 8   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:d8:00.0   i40e        9.56 0x8001015a 25.0.4   ens8f0np0   XX:XX:XX:XX:XX:0b   9100   up     25000Mb/s (Full)   bond2         switch-02.site1.example.net   ifname et-0/0/38   et-0/0/38
+1      PCIe Slot 8   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:d8:00.1   i40e        9.56 0x8001015a 25.0.4   ens8f1np1   XX:XX:XX:XX:XX:0c   9100   up     25000Mb/s (Full)   bond3         switch-02.site1.example.net   ifname et-0/0/39   et-0/0/39
 ```
 
-Shows NUMA node, PCI slot designation (`Embedded` for onboard NICs, `dmidecode` slot name for add-in cards, raw bus address as fallback), NIC vendor, and NIC model. Interfaces sharing a PCI slot belong to the same physical NIC card. Rows are sorted by NUMA → slot → interface, with repeated values suppressed for visual grouping.
+Shows NUMA node, PCI slot designation (`Embedded` for onboard NICs, `dmidecode` slot name for add-in cards, raw bus address as fallback), NIC vendor, and NIC model. Interfaces sharing a PCI slot belong to the same physical NIC card. Rows are sorted by NUMA → slot → interface; every row repeats its NUMA node, slot, vendor and model.
 
 ### Virtual interfaces
 
 ```
 $ sudo nic-xray.sh --virtual
-Type       Parent      Encap   W   Device         Driver                Firmware               Interface      MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Switch Name   Port Name                     Port Descr
----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-physical   vmbr0       —           0000:05:00.0   ixgbe                 0x800009e1, 1.3227.0   └─ ens6f0      14:02:ec:83:1c:e0   9216   up     10000Mb/s (Full)   None          sw01          ifname gigabitethernet0/1/1   GE0/1/1
-physical   —           —           0000:05:00.1   ixgbe                 0x800009e1, 1.3227.0   ens6f1         14:02:ec:83:1c:e1   1500   down   N/A (N/A)          None                                                      N/A
-bridge     —           —           virtual        bridge                N/A                    fwbr102i0      62:f8:2d:7d:ed:bb   9216   up     N/A (N/A)          None                                                      N/A
-virtual    fwbr102i0   —           virtual        veth                  N/A                    └─ fwln102i0   62:f8:2d:7d:ed:bb   9216   up     N/A (N/A)          None                                                      N/A
-virtual    vmbr0       —           virtual        veth                  N/A                    └─ fwpr102p0   ba:5f:9b:22:04:85   9216   up     N/A (N/A)          None                                                      N/A
-tun        fwbr107i0   —           virtual        tun                   N/A                    └─ tap107i0    26:71:7d:d8:ef:3f   9216   down   N/A (N/A)          None                                                      N/A
-vlan       vmbr0       4           virtual        802.1Q VLAN Support   N/A                    └─ vlan400     14:02:ec:83:1c:e0   9100   up     N/A (N/A)          None                                                      N/A
-bridge     —           —           virtual        bridge                N/A                    vmbr0          14:02:ec:83:1c:e0   9216   up     N/A (N/A)          None                                                      N/A
-vlan       vmbr0       4           virtual        802.1Q VLAN Support   N/A                    └─ vmbr0.100   14:02:ec:83:1c:e0   1500   up     N/A (N/A)          None                                                      N/A
+Type       Parent           Encap   !   Device         Driver                Firmware                 Interface           MAC Address         MTU     Link   Speed/Duplex       Parent Bond   Switch Name                   Port Name          Port Descr
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+bond       vmbr0            —           virtual        bonding               2                        └─ bond0            XX:XX:XX:XX:XX:01   9100    up     N/A (N/A)          None                                                           N/A
+bond       vmbr1            —           virtual        bonding               2                        └─ bond1            XX:XX:XX:XX:XX:02   9100    up     N/A (N/A)          None                                                           N/A
+bond       —                —           virtual        bonding               2                        bond2               XX:XX:XX:XX:XX:05   9100    up     N/A (N/A)          None                                                           N/A
+bond       —                —           virtual        bonding               2                        bond3               XX:XX:XX:XX:XX:06   9100    up     N/A (N/A)          None                                                           N/A
+physical   bond0            —           0000:19:00.0   i40e                  9.56 0x80010165 25.0.4     └─ eno1np0        XX:XX:XX:XX:XX:01   9100    up     10000Mb/s (Full)   bond0         switch-01.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+physical   bond1            —           0000:19:00.1   i40e                  9.56 0x80010165 25.0.4     └─ eno2np1        XX:XX:XX:XX:XX:02   9100    up     10000Mb/s (Full)   bond1         switch-01.site1.example.net   ifname xe-0/0/3    xe-0/0/3
+physical   —                —           0000:19:00.2   i40e                  9.56 0x80010165 25.0.4   eno3np2             XX:XX:XX:XX:XX:03   1500    down   N/A (N/A)          None                                                           N/A
+physical   —                —           0000:19:00.3   i40e                  9.56 0x80010165 25.0.4   eno4np3             XX:XX:XX:XX:XX:04   1500    down   N/A (N/A)          None                                                           N/A
+physical   bond2            —           0000:5e:00.0   i40e                  9.56 0x8001015a 25.0.4   └─ ens3f0np0        XX:XX:XX:XX:XX:05   9100    up     25000Mb/s (Full)   bond2         switch-01.site1.example.net   ifname et-0/0/38   et-0/0/38
+physical   bond3            —           0000:5e:00.1   i40e                  9.56 0x8001015a 25.0.4   └─ ens3f1np1        XX:XX:XX:XX:XX:06   9100    up     25000Mb/s (Full)   bond3         switch-01.site1.example.net   ifname et-0/0/39   et-0/0/39
 ...
 ```
 
-Physical NICs appear with their virtual parent (bridge, OvS, bond) in the `Parent` column; child interfaces are indented with `└─`. The `W` column flags MTU fragmentation risk (`FRAG`) or packet drop risk (`DROP`) for child interfaces with a smaller MTU than their parent.
+Physical NICs appear with their virtual parent (bridge, OvS, bond) in the `Parent` column; child interfaces are indented with `└─`, two spaces deeper per level (a bond member under a bridge sits two levels down). The `!` column flags MTU fragmentation risk (`!`, yellow: effective MTU below 1500 B) or packet drop risk (`✗`, red: below 576 B) for interfaces whose effective MTU after encapsulation is too small; CSV and JSON carry it as `mtu_warn` (`FRAG`/`DROP`).
 
 See also: [`samples/table-virtual.txt`](samples/table-virtual.txt)
 
@@ -753,14 +756,14 @@ See also: [`samples/table-virtual.txt`](samples/table-virtual.txt)
 
 ```
 $ sudo nic-xray.sh --optics
-Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   SFP Type     Optics Tx   Optics Rx      Switch Name             Port Name          Port Descr
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0000:19:00.0   i40e        9.50 0x8000f25e 23.0.8   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         10GBASE-SR   -2.36 OK    -2.97 OK       switch-01.example.net   ifname xe-0/0/2    xe-0/0/2
-0000:19:00.1   i40e        9.50 0x8000f25e 23.0.8   eno2np1     XX:XX:XX:XX:XX:02   9100   up     10000Mb/s (Full)   bond1         25GBASE-SR   -1.08 OK    -2.79 OK       switch-01.example.net   ifname xe-0/0/3    xe-0/0/3
-0000:19:00.2   i40e        9.50 0x8000f25e 23.0.8   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)          None          10GBASE-SR   -2.44 OK    -26.78 ALARM                                                  N/A
-0000:19:00.3   i40e        9.50 0x8000f25e 23.0.8   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)          None          25GBASE-SR   -0.94 OK    -40.00 ALARM                                                  N/A
+Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   SFP Type     Optics Tx   Optics Rx      Switch Name                   Port Name          Port Descr
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0000:19:00.0   i40e        9.56 0x80010165 25.0.4   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         10GBASE-SR   -2.38 OK    -2.97 OK       switch-01.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+0000:19:00.1   i40e        9.56 0x80010165 25.0.4   eno2np1     XX:XX:XX:XX:XX:02   9100   up     10000Mb/s (Full)   bond1         25GBASE-SR   -1.19 OK    -2.92 OK       switch-01.site1.example.net   ifname xe-0/0/3    xe-0/0/3
+0000:19:00.2   i40e        9.56 0x80010165 25.0.4   eno3np2     XX:XX:XX:XX:XX:03   1500   down   N/A (N/A)          None          10GBASE-SR   -2.48 OK    -26.78 ALARM                                                    N/A
+0000:19:00.3   i40e        9.56 0x80010165 25.0.4   eno4np3     XX:XX:XX:XX:XX:04   1500   down   N/A (N/A)          None          25GBASE-SR   -1.02 OK    -40.00 ALARM                                                    N/A
+1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   down   425Mb/s (N/A)      None          N/A          N/A N/A     N/A N/A                                                         N/A
 ...
-1-14.3:1.0     cdc_ether   CDC Ethernet Device      idrac       XX:XX:XX:XX:XX:0d   1500   up     425Mb/s (Half)     None          N/A          N/A N/A     N/A N/A                                                       N/A
 ```
 
 Health status: **OK** (within normal range), **WARN** (approaching threshold), **ALARM** (beyond threshold or no signal), **N/DOM** (no DOM data), **N/A** (copper/no SFP).
@@ -769,10 +772,10 @@ Health status: **OK** (within normal range), **WARN** (approaching threshold), *
 
 ```
 $ sudo nic-xray.sh --all --metrics=6
-NUMA   PCI Slot      NIC Vendor          NIC Model                                    Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Bond MAC            LACP Status                      VLAN                   SFP Type     Optics Tx   Optics Rx      Throughput                   Packets/s         Drops       Errors      FIFO Errors   Switch Name             Port Name          Port Descr
----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.0   i40e        9.50 0x8000f25e 23.0.8   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         XX:XX:XX:XX:XX:01   AggID:1 Peer:AA:BB:CC:DD:EE:01   100;101;102;110;111*   10GBASE-SR   -2.37 OK    -2.99 OK       Rx:45.0 Kbps Tx:64.7 Kbps     Rx:17 Tx:8        Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.example.net   ifname xe-0/0/2    xe-0/0/2
-       PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.1   i40e        9.50 0x8000f251 23.0.8   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         XX:XX:XX:XX:XX:06   AggID:1 Peer:AA:BB:CC:DD:EE:04   502                    25GBASE-SR   -2.79 OK    -2.50 OK       Rx:36.0 Mbps Tx:15.0 Mbps     Rx:1664 Tx:1489   Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.example.net   ifname et-0/0/39   et-0/0/39
+NUMA   PCI Slot      NIC Vendor          NIC Model                                    Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Bond MAC            LACP Status                      VLAN                   SFP Type     Optics Tx   Optics Rx      Throughput                    Packets/s         Drops       Errors      FIFO Errors   Switch Name                   Port Name          Port Descr
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.0   i40e        9.56 0x80010165 25.0.4   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         XX:XX:XX:XX:XX:01   AggID:1 Peer:AA:BB:CC:DD:EE:01   100;101;102;110;111*   10GBASE-SR   -2.38 OK    -2.95 OK       Rx:57.8 Kbps Tx:266.4 Kbps    Rx:12 Tx:155      Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.site1.example.net   ifname xe-0/0/2    xe-0/0/2
+0      PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.1   i40e        9.56 0x8001015a 25.0.4   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         XX:XX:XX:XX:XX:06   AggID:1 Peer:AA:BB:CC:DD:EE:04   502                    25GBASE-SR   -2.79 OK    -2.55 OK       Rx:42.7 Mbps Tx:19.7 Mbps     Rx:2420 Tx:2332   Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.site1.example.net   ifname et-0/0/39   et-0/0/39
 ...
 
 📊 Metrics sampled over 6s
@@ -782,13 +785,13 @@ NUMA   PCI Slot      NIC Vendor          NIC Model                              
 
 ### CSV output
 
-The CSV samples come from a different lab host (Intel 82599ES, no bonds), captured with the current version; MAC addresses and switch names are obfuscated.
-
 ```
 $ sudo nic-xray.sh --output csv
 Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,Switch Name,Port Name,Port Descr
-"0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
-"0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","","","N/A"
+"0000:19:00.0","i40e","9.56 0x80010165 25.0.4","eno1np0","XX:XX:XX:XX:XX:01","9100","","up","10000Mb/s (Full)","10000","full","bond0","switch-01.site1.example.net","ifname xe-0/0/2","xe-0/0/2"
+"0000:19:00.1","i40e","9.56 0x80010165 25.0.4","eno2np1","XX:XX:XX:XX:XX:02","9100","","up","10000Mb/s (Full)","10000","full","bond1","switch-01.site1.example.net","ifname xe-0/0/3","xe-0/0/3"
+"0000:19:00.2","i40e","9.56 0x80010165 25.0.4","eno3np2","XX:XX:XX:XX:XX:03","1500","","down","N/A (N/A)","","","None","","","N/A"
+...
 ```
 
 ### Optics CSV
@@ -796,8 +799,11 @@ Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Spee
 ```
 $ sudo nic-xray.sh --optics --output csv
 Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Switch Name,Port Name,Port Descr
-"0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","10GBASE-SR","AVAGO","850nm","-2.28","OK","-3.16","OK","1","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
-"0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","10GBASE-SR","AVAGO","850nm","-40.00","ALARM","-40.00","ALARM","1","","","N/A"
+"0000:19:00.0","i40e","9.56 0x80010165 25.0.4","eno1np0","XX:XX:XX:XX:XX:01","9100","","up","10000Mb/s (Full)","10000","full","bond0","10GBASE-SR","DELL EMC","850nm","-2.38","OK","-2.96","OK","1","switch-01.site1.example.net","ifname xe-0/0/2","xe-0/0/2"
+"0000:19:00.1","i40e","9.56 0x80010165 25.0.4","eno2np1","XX:XX:XX:XX:XX:02","9100","","up","10000Mb/s (Full)","10000","full","bond1","25GBASE-SR","DELL EMC","850nm","-1.19","OK","-2.85","OK","1","switch-01.site1.example.net","ifname xe-0/0/3","xe-0/0/3"
+"0000:19:00.2","i40e","9.56 0x80010165 25.0.4","eno3np2","XX:XX:XX:XX:XX:03","1500","","down","N/A (N/A)","","","None","10GBASE-SR","DELL EMC","850nm","-2.48","OK","-26.78","ALARM","1","","","N/A"
+"0000:19:00.3","i40e","9.56 0x80010165 25.0.4","eno4np3","XX:XX:XX:XX:XX:04","1500","","down","N/A (N/A)","","","None","25GBASE-SR","DELL EMC","850nm","-1.03","OK","-40.00","ALARM","1","","","N/A"
+...
 ```
 
 ### CSV with metrics
@@ -805,8 +811,9 @@ Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Spee
 ```
 $ sudo nic-xray.sh --all --metrics=6 --output csv
 NUMA,PCI Slot,NIC Vendor,NIC Model,Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,Bond MAC,LACP Status,VLAN,VLAN Possibly Truncated,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Rx bps,Tx bps,Rx pps,Tx pps,Rx Drops,Tx Drops,Rx Errors,Tx Errors,Rx FIFO Errors,Tx FIFO Errors,Sample Duration (s),Switch Name,Port Name,Port Descr
-"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","N/A","N/A","98;99;100;101;102;108;200;301;302;304","no","10GBASE-SR","AVAGO","850nm","-2.30","OK","-3.15","OK","1","35256","25416","32","26","0","0","0","0","0","0","6","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
-"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","N/A","N/A","N/A","no","10GBASE-SR","AVAGO","850nm","-40.00","ALARM","-33.01","ALARM","1","0","0","0","0","0","0","0","0","0","0","6","","","N/A"
+"0","Embedded","Intel Corporation","Ethernet Controller X710 for 10GbE SFP+","0000:19:00.0","i40e","9.56 0x80010165 25.0.4","eno1np0","XX:XX:XX:XX:XX:01","9100","","up","10000Mb/s (Full)","10000","full","bond0","XX:XX:XX:XX:XX:01","AggID:1 Peer:AA:BB:CC:DD:EE:01","100;101;102;110;111","yes","10GBASE-SR","DELL EMC","850nm","-2.37","OK","-2.98","OK","1","53832","180264","8","89","0","0","0","0","0","0","6","switch-01.site1.example.net","ifname xe-0/0/2","xe-0/0/2"
+"0","PCIe Slot 3","Intel Corporation","Ethernet Controller XXV710 for 25GbE SFP28","0000:5e:00.0","i40e","9.56 0x8001015a 25.0.4","ens3f0np0","XX:XX:XX:XX:XX:05","9100","","up","25000Mb/s (Full)","25000","full","bond2","XX:XX:XX:XX:XX:05","AggID:1 Peer:AA:BB:CC:DD:EE:03","501","no","25GBASE-SR","PRECISION","850nm","-3.00","OK","-2.16","OK","1","14037960","36911960","814","1018","0","0","0","0","0","0","6","switch-01.site1.example.net","ifname et-0/0/38","et-0/0/38"
+...
 ```
 
 ### JSON output
@@ -821,12 +828,15 @@ $ sudo nic-xray.sh --output json --all
     "nic_model": "Ethernet Controller X710 for 10GbE SFP+",
     "device": "0000:19:00.0",
     "driver": "i40e",
-    "firmware": "9.50 0x8000f25e 23.0.8",
+    "firmware": "9.56 0x80010165 25.0.4",
     "interface": "eno1np0",
     "mac_address": "XX:XX:XX:XX:XX:01",
     "mtu": 9100,
+    "mtu_warn": "",
     "link": "up",
     "speed_duplex": "10000Mb/s (Full)",
+    "speed_mbps": 10000,
+    "duplex": "full",
     "parent_bond": "bond0",
     "bond_mac": "XX:XX:XX:XX:XX:01",
     "lacp_status": "AggID:1 Peer:AA:BB:CC:DD:EE:01",
@@ -836,13 +846,13 @@ $ sudo nic-xray.sh --output json --all
       "sfp_type": "10GBASE-SR",
       "vendor": "DELL EMC",
       "wavelength": "850nm",
-      "tx_power_dbm": -2.38,
+      "tx_power_dbm": -2.37,
       "tx_status": "OK",
       "rx_power_dbm": -2.97,
       "rx_status": "OK",
       "lanes": 1
     },
-    "switch_name": "switch-01.example.net",
+    "switch_name": "switch-01.site1.example.net",
     "port_name": "ifname xe-0/0/2",
     "port_descr": "xe-0/0/2"
   },
@@ -861,23 +871,37 @@ $ sudo nic-xray.sh --all --metrics=6 --output json
     "nic_vendor": "Intel Corporation",
     "nic_model": "Ethernet Controller X710 for 10GbE SFP+",
     "device": "0000:19:00.0",
-    ...
+    "driver": "i40e",
+    "firmware": "9.56 0x80010165 25.0.4",
+    "interface": "eno1np0",
+    "mac_address": "XX:XX:XX:XX:XX:01",
+    "mtu": 9100,
+    "mtu_warn": "",
+    "link": "up",
+    "speed_duplex": "10000Mb/s (Full)",
+    "speed_mbps": 10000,
+    "duplex": "full",
+    "parent_bond": "bond0",
+    "bond_mac": "XX:XX:XX:XX:XX:01",
+    "lacp_status": "AggID:1 Peer:AA:BB:CC:DD:EE:01",
+    "vlan": "100;101;102;110;111",
+    "vlan_possibly_truncated": true,
     "optics": {
       "sfp_type": "10GBASE-SR",
       "vendor": "DELL EMC",
       "wavelength": "850nm",
-      "tx_power_dbm": -2.36,
+      "tx_power_dbm": -2.37,
       "tx_status": "OK",
-      "rx_power_dbm": -2.97,
+      "rx_power_dbm": -2.95,
       "rx_status": "OK",
       "lanes": 1
     },
     "metrics": {
       "sample_duration_seconds": 6,
-      "rx_bits_per_sec": 56784,
-      "tx_bits_per_sec": 60880,
-      "rx_packets_per_sec": 17,
-      "tx_packets_per_sec": 9,
+      "rx_bits_per_sec": 74576,
+      "tx_bits_per_sec": 180392,
+      "rx_packets_per_sec": 16,
+      "tx_packets_per_sec": 82,
       "rx_drops": 0,
       "tx_drops": 0,
       "rx_errors": 0,
@@ -885,7 +909,7 @@ $ sudo nic-xray.sh --all --metrics=6 --output json
       "rx_fifo_errors": 0,
       "tx_fifo_errors": 0
     },
-    "switch_name": "switch-01.example.net",
+    "switch_name": "switch-01.site1.example.net",
     "port_name": "ifname xe-0/0/2",
     "port_descr": "xe-0/0/2"
   },
@@ -1223,4 +1247,4 @@ Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for gui
 **Ciro Iriarte**
 
 - **Created**: 2025-06-05
-- **Updated**: 2026-12-04
+- **Updated**: 2026-12-05
