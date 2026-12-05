@@ -533,6 +533,186 @@ fi
 assert_eq "DATA_VLAN stores the plain list" "1" "$(grep -c 'DATA_VLAN\[ROW_COUNT\]="\$VLAN_INFO"' "$SCRIPT")"
 assert_eq "no mark appended to DATA_VLAN" "0" "$(grep -c 'DATA_VLAN\[[^]]*\]+=' "$SCRIPT")"
 
+# --- Issue #57 end to end: the truncation flag in table, CSV, JSON and DOT output ---
+# Fake rows go through the real compute_layout and render_output (no root, no hardware)
+load_functions compute_layout render_output max_width pad_plain pad_color strip_ansi \
+    csv_escape json_escape _parse_speed_mbps _parse_duplex generate_dot dot_penwidth \
+    dot_speed_tier parse_switch_descr parse_lldp_serial _extract_lldp_tlv _decode_hex_ascii
+for C in VLAN_TRUNC_MARK VLAN_TRUNC_DOT_LABEL VLAN_TRUNC_LEGEND; do
+    LINE=$(grep -m1 "^$C=" "$SCRIPT") || { echo "❌ constant $C not found in $SCRIPT"; exit 1; }
+    eval "$LINE"
+done
+VT_LEGEND="$VLAN_TRUNC_MARK $VLAN_TRUNC_LEGEND"
+assert_eq "the truncation mark is visible" "yes" "$([[ -n "${VLAN_TRUNC_MARK//[[:space:]]/}" ]] && echo yes)"
+VT_LONG="100;101;102;110;111"   # the flagged row, and the longest list
+VT_SHORT="260[P]"
+VT_RESET=$(sed -n '/^collect_data() {/,/^}/p' "$SCRIPT" | sed -n '/# Reset arrays for watch mode/,/^$/p')
+[[ "$VT_RESET" == *"DATA_VLAN_TRUNC=()"* ]] || { echo "❌ collect_data reset block without DATA_VLAN_TRUNC"; exit 1; }
+# shellcheck disable=SC2034,SC2154  # read by the functions under test (sw01 is a key, not a variable)
+vt_rows() {  # vt_rows <trunc row 0> <trunc row 1>: two rows on one Juniper switch ("-" leaves the flag unset)
+    local R
+    for R in 0 1; do
+        DATA_DEVICE[R]="0000:01:00.$R"; DATA_DRIVER[R]=i40e; DATA_FIRMWARE[R]=9.0; DATA_IFACE[R]="eno$R"
+        DATA_MAC[R]="aa:bb:cc:dd:ee:0$R"; DATA_MTU[R]=9000; DATA_IS_PHYSICAL[R]=true
+        DATA_LINK_PLAIN[R]=up; DATA_LINK_COLOR[R]=up
+        DATA_SPEED_PLAIN[R]="10000Mb/s (Full)"; DATA_SPEED_COLOR[R]="10000Mb/s (Full)"
+        DATA_BOND_PLAIN[R]=None; DATA_BOND_COLOR[R]=None
+        DATA_SWITCH[R]=sw01; DATA_PORT[R]="xe-0/0/$R"; DATA_PORT_DESCR[R]=N/A
+        DATA_MET_BW_PLAIN[R]="↓1.0 Mb/s ↑2.0 Mb/s"; DATA_MET_BW_COLOR[R]="${DATA_MET_BW_PLAIN[R]}"
+        DATA_MET_PPS_PLAIN[R]="↓10 ↑20"; DATA_MET_PPS_COLOR[R]="${DATA_MET_PPS_PLAIN[R]}"
+        DATA_MET_DROP_PLAIN[R]=0; DATA_MET_DROP_COLOR[R]=0
+        DATA_MET_ERR_PLAIN[R]=0;  DATA_MET_ERR_COLOR[R]=0
+        DATA_MET_FIFO_PLAIN[R]=0; DATA_MET_FIFO_COLOR[R]=0
+        DATA_MET_RX_BPS[R]=125000; DATA_MET_TX_BPS[R]=250000; DATA_MET_RX_PPS[R]=10; DATA_MET_TX_PPS[R]=20
+        DATA_MET_RX_DROP[R]=0; DATA_MET_TX_DROP[R]=0; DATA_MET_RX_ERR[R]=0; DATA_MET_TX_ERR[R]=0
+        DATA_MET_RX_FIFO[R]=0; DATA_MET_TX_FIFO[R]=0
+    done
+    DATA_VLAN=("$VT_LONG" "$VT_SHORT")
+    [[ "$1" != "-" ]] && DATA_VLAN_TRUNC[0]="$1"
+    [[ "$2" != "-" ]] && DATA_VLAN_TRUNC[1]="$2"
+    DATA_SWITCH_DESCR[sw01]="Juniper Networks, Inc. qfx5120-48y-8c Ethernet Switch, kernel JUNOS 23.4R2-S4.11"
+    ROW_COUNT=2
+}
+# vt_render <format> <trunc row 0> <trunc row 1> [VAR=value...]: one render of the fixture rows.
+# A subshell, so the script's own globals (constants, option defaults, arrays) stay out of
+# the test's namespace; nounset is off as in the script, which does not run with set -u.
+# VT_WATCH=true renders twice like watch mode: the flags given first, then the
+# collect_data reset and the same rows with the flags left unset (stdout is the second render)
+# shellcheck disable=SC2034  # globals read by the functions under test
+vt_render() (
+    set +u
+    # shellcheck disable=SC1090
+    source <(sed -n '1,/^# --- Argument Parsing ---$/p' "$SCRIPT")
+    # shellcheck disable=SC1090
+    source <(sed -n '/^# --- Argument Parsing ---$/,/^# Parse options using getopt$/p' "$SCRIPT")
+    # shellcheck disable=SC1090
+    source <(sed -n '/^# --- Data Collection Arrays ---$/,/^ROW_COUNT=0$/p' "$SCRIPT")
+    COLOR_CODES=("" "" "" "" ""); RESET_COLOR="" GREEN="" RED="" YELLOW=""
+    OUTPUT_FORMAT="$1" METRICS_ELAPSED=30 SHOW_VLAN=true VT_WATCH=false
+    local A FMT_TRUNC=("$2" "$3")
+    shift 3
+    for A in "$@"; do printf -v "${A%%=*}" '%s' "${A#*=}"; done
+    vt_rows "${FMT_TRUNC[@]}"
+    if $VT_WATCH; then
+        compute_layout; render_output >/dev/null
+        eval "$VT_RESET"
+        vt_rows - -
+    fi
+    compute_layout
+    render_output
+)
+vt_col() {  # vt_col <line> <text>: 0-based column where text starts in line, -1 if absent
+    local BEFORE="${1%%"$2"*}"
+    if [[ "$BEFORE" == "$1" ]]; then printf -- '-1'; else printf '%s' "${#BEFORE}"; fi
+}
+
+# Table: the mark is shown on the flagged row only, counted in the column width
+OUT=$(vt_render table yes no 2>&1)
+mapfile -t TL <<< "$OUT"
+assert_eq "table: flagged row shows the mark"     "1" "$(grep -F -- "eno0 " <<< "$OUT" | grep -c -F -- "${VT_LONG}${VLAN_TRUNC_MARK} ")"
+assert_eq "table: unflagged row has no mark"      "0" "$(grep -F -- "eno1 " <<< "$OUT" | grep -c -F -- "$VLAN_TRUNC_MARK")"
+VT_VLAN_COL=$(vt_col "${TL[0]}" "VLAN")
+VT_NEXT_COL=$(vt_col "${TL[0]}" "Switch Name")
+assert_eq "table: VLAN column fits the marked list" "$(( ${#VT_LONG} + ${#VLAN_TRUNC_MARK} ))" "$(( VT_NEXT_COL - VT_VLAN_COL - 3 ))"
+assert_eq "table: VLAN values start under the header" "$VT_VLAN_COL $VT_VLAN_COL" "$(vt_col "${TL[2]}" "$VT_LONG") $(vt_col "${TL[3]}" "$VT_SHORT")"
+assert_eq "table: column after VLAN stays aligned" "$VT_NEXT_COL $VT_NEXT_COL" "$(vt_col "${TL[2]}" "sw01") $(vt_col "${TL[3]}" "sw01")"
+assert_eq "table: separator spans the header"     "${#TL[0]}" "${#TL[1]}"
+assert_eq "table: legend printed once"            "1" "$(grep -c -x -F -- "$VT_LEGEND" <<< "$OUT")"
+assert_eq "table: legend is the last line"        "$VT_LEGEND" "${TL[-1]}"
+assert_eq "table: blank line before the legend"   "" "${TL[-2]}"
+
+OUT=$(vt_render table yes no SHOW_METRICS=true 2>&1)
+mapfile -t TL <<< "$OUT"
+assert_eq "table + metrics: legend printed once"  "1" "$(grep -c -x -F -- "$VT_LEGEND" <<< "$OUT")"
+assert_eq "table + metrics: legend after the metrics footer" "📊 Metrics sampled over 30s|$VT_LEGEND" "${TL[-3]}|${TL[-1]}"
+
+OUT=$(vt_render table no no 2>&1)
+mapfile -t TL <<< "$OUT"
+assert_eq "table, nothing flagged: no mark"       "0" "$(tail -n +3 <<< "$OUT" | grep -c -F -- "$VLAN_TRUNC_MARK")"
+assert_eq "table, nothing flagged: no legend"     "0" "$(grep -c -F -- "$VLAN_TRUNC_LEGEND" <<< "$OUT")"
+assert_eq "table, nothing flagged: VLAN column fits the plain list" "${#VT_LONG}" \
+    "$(( $(vt_col "${TL[0]}" "Switch Name") - $(vt_col "${TL[0]}" "VLAN") - 3 ))"
+assert_eq "table, flag unset: no legend"          "0" "$(vt_render table - - 2>&1 | grep -c -F -- "$VLAN_TRUNC_LEGEND")"
+
+OUT=$(vt_render table yes no SHOW_VLAN=false 2>&1)
+assert_eq "table without --vlan: no VLAN column"  "-1" "$(vt_col "$(head -n1 <<< "$OUT")" "VLAN")"
+assert_eq "table without --vlan: no legend"       "0" "$(grep -c -F -- "$VLAN_TRUNC_LEGEND" <<< "$OUT")"
+assert_eq "table without --vlan: no mark"         "0" "$(tail -n +3 <<< "$OUT" | grep -c -F -- "$VLAN_TRUNC_MARK")"
+
+# Watch mode: a row flagged in one refresh and not in the next loses its mark and the legend
+OUT=$(vt_render table yes no VT_WATCH=true 2>&1)
+mapfile -t TL <<< "$OUT"
+assert_eq "watch refresh: stale mark cleared"     "0" "$(tail -n +3 <<< "$OUT" | grep -c -F -- "$VLAN_TRUNC_MARK")"
+assert_eq "watch refresh: stale legend cleared"   "0" "$(grep -c -F -- "$VLAN_TRUNC_LEGEND" <<< "$OUT")"
+assert_eq "watch refresh: VLAN column shrinks back" "${#VT_LONG}" \
+    "$(( $(vt_col "${TL[0]}" "Switch Name") - $(vt_col "${TL[0]}" "VLAN") - 3 ))"
+OUT=$(vt_render json yes no VT_WATCH=true 2>&1)
+assert_eq "watch refresh: JSON flag cleared"      "0" "$(grep -c '"vlan_possibly_truncated": true' <<< "$OUT")"
+
+# CSV: a yes/no column right after VLAN; the VLAN field is the plain list
+OUT=$(vt_render csv yes no 2>&1)
+mapfile -t CL <<< "$OUT"
+IFS=, read -ra VT_HDR <<< "${CL[0]}"
+VT_VI=-1
+for (( K = 0; K < ${#VT_HDR[@]}; K++ )); do [[ "${VT_HDR[K]}" == "VLAN" ]] && VT_VI=$K; done
+assert_eq "csv: VLAN column present"             "yes" "$( (( VT_VI >= 0 )) && echo yes)"
+assert_eq "csv: flag column follows VLAN"        "VLAN Possibly Truncated" "${VT_HDR[VT_VI + 1]:-}"
+assert_eq "csv: one header and two rows"         "3" "${#CL[@]}"
+for R in 1 2; do
+    IFS=, read -ra VT_F <<< "${CL[R]}"
+    assert_eq "csv row $R: field count matches the header" "${#VT_HDR[@]}" "${#VT_F[@]}"
+done
+IFS=, read -ra VT_F <<< "${CL[1]}"
+assert_eq "csv: flagged row VLAN is the plain list" "\"$VT_LONG\"" "${VT_F[VT_VI]}"
+assert_eq "csv: flagged row is yes"              '"yes"' "${VT_F[VT_VI + 1]}"
+IFS=, read -ra VT_F <<< "${CL[2]}"
+assert_eq "csv: unflagged row VLAN"              "\"$VT_SHORT\"" "${VT_F[VT_VI]}"
+assert_eq "csv: unflagged row is no"             '"no"' "${VT_F[VT_VI + 1]}"
+assert_eq "csv: no mark anywhere"                "0" "$(grep -c -F -- "$VLAN_TRUNC_MARK" <<< "$OUT")"
+assert_eq "csv: legend never printed"            "0" "$(grep -c -F -- "$VLAN_TRUNC_LEGEND" <<< "$OUT")"
+IFS=, read -ra VT_F <<< "$(vt_render csv - - 2>&1 | sed -n 2p)"
+assert_eq "csv: unset flag is no"                '"no"' "${VT_F[VT_VI + 1]}"
+OUT=$(vt_render csv yes no SHOW_VLAN=false 2>&1)
+assert_eq "csv without --vlan: no flag column"   "0" "$(head -n1 <<< "$OUT" | grep -c 'VLAN')"
+IFS=, read -ra VT_HDR <<< "$(head -n1 <<< "$OUT")"
+IFS=, read -ra VT_F <<< "$(sed -n 2p <<< "$OUT")"
+assert_eq "csv without --vlan: field count matches the header" "${#VT_HDR[@]}" "${#VT_F[@]}"
+
+# JSON: a boolean per row under --vlan, absent without it; vlan is the plain list
+VT_JSON_PY='import json,sys
+for r in json.load(sys.stdin):
+    print("%s|%s|%s" % (r["interface"], r.get("vlan", "-"), json.dumps(r.get("vlan_possibly_truncated", "absent"))))'
+if command -v python3 &>/dev/null; then
+    OUT=$(vt_render json yes no 2>/dev/null)
+    assert_eq "json: parses, flag true/false per row" "eno0|$VT_LONG|true eno1|$VT_SHORT|false" \
+        "$(python3 -I -c "$VT_JSON_PY" <<< "$OUT" 2>&1 | paste -sd' ')"
+    OUT=$(vt_render json - - 2>/dev/null)
+    assert_eq "json: unset flag is false"         "eno0|$VT_LONG|false eno1|$VT_SHORT|false" \
+        "$(python3 -I -c "$VT_JSON_PY" <<< "$OUT" 2>&1 | paste -sd' ')"
+    OUT=$(vt_render json yes no SHOW_VLAN=false 2>/dev/null)
+    assert_eq "json without --vlan: no vlan keys" "eno0|-|\"absent\" eno1|-|\"absent\"" \
+        "$(python3 -I -c "$VT_JSON_PY" <<< "$OUT" 2>&1 | paste -sd' ')"
+    OUT=$(vt_render json yes no SHOW_METRICS=true 2>/dev/null)
+    assert_eq "json + metrics: parses, flag kept" "eno0|$VT_LONG|true eno1|$VT_SHORT|false" \
+        "$(python3 -I -c "$VT_JSON_PY" <<< "$OUT" 2>&1 | paste -sd' ')"
+else
+    echo "⏭️  SKIP JSON truncation-flag parse tests: python3 not found"
+fi
+OUT=$(vt_render json yes no 2>/dev/null)
+assert_eq "json: no mark anywhere"               "0" "$(grep -c -F -- "$VLAN_TRUNC_MARK" <<< "$OUT")"
+
+# DOT: the flagged edge carries an italic note under its VLAN list; the list has no mark
+OUT=$(vt_render dot yes no 2>/dev/null)
+VT_EDGE0=$(grep -F -- '-> ' <<< "$OUT" | grep -F -- "label=<VLAN $VT_LONG")
+VT_EDGE1=$(grep -F -- '-> ' <<< "$OUT" | grep -F -- "label=<VLAN <B><U>260</U></B>")
+assert_eq "dot: one edge per VLAN row"           "1 1" "$(grep -c '' <<< "$VT_EDGE0") $(grep -c '' <<< "$VT_EDGE1")"
+assert_eq "dot: flagged edge has the note"       "1" "$(grep -c -F -- "label=<VLAN ${VT_LONG}<BR/><I>${VLAN_TRUNC_DOT_LABEL}</I><BR/>" <<< "$VT_EDGE0")"
+assert_eq "dot: unflagged edge has no note"      "0" "$(grep -c -F -- "$VLAN_TRUNC_DOT_LABEL" <<< "$VT_EDGE1")"
+assert_eq "dot: no mark in edge labels"          "0" "$(grep -F -- 'label=<VLAN' <<< "$OUT" | grep -c -F -- "$VLAN_TRUNC_MARK")"
+assert_eq "dot: note on one edge only"           "1" "$(grep -c -F -- "<I>${VLAN_TRUNC_DOT_LABEL}</I>" <<< "$OUT")"
+OUT=$(vt_render dot no no 2>/dev/null)
+assert_eq "dot, nothing flagged: no note"        "0" "$(grep -c -F -- "$VLAN_TRUNC_DOT_LABEL" <<< "$OUT")"
+
 echo
 if (( FAIL > 0 )); then
     echo "❌ $FAIL failed, $PASS passed"
