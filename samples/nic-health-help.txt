@@ -19,7 +19,8 @@ Options:
                         0 = single read of totals since boot/driver load (historical;
                         severity capped at WARN)
  -L, --lookback MIN     Count driver link-down messages in the kernel journal over the last
-                        MIN minutes, current boot only (default: 60, max: 1440, 0 = off)
+                        MIN minutes, current boot only (default: 60, max: 1440, 0 = off);
+                        the same read finds firmware recovery mode messages
  -O, --output TYPE      Output format: table (default), csv, or json
  -l, --level LEVEL      basic (default): passive sysfs/ethtool/devlink reads only
                         deep: also query mlx5 ports with mlxlink or mstlink (-d BDF -m -c only,
@@ -46,13 +47,23 @@ Checks:
  generic.link.flaps     Carrier transitions in window (WARN)
  generic.link.lookback  Link-down messages in the last -L minutes (WARN); 3 or more while
                         still flapping in the window (CRIT)
+ generic.fw.recovery    Firmware recovery mode message (i40e/ice) in the last -L minutes (CRIT;
+                        no row when none)
+ generic.known_issue    Port with a known PCI advisory (Intel X710, 8086:1572: firmware recovery
+                        mode on large LLDP PDUs): the LLDP peer advertises more than the Junos
+                        default of 5 VLAN names (WARN), at most 5 (OK); peer not visible:
+                        no lldpctl or timeout, lldpctl failure, or no neighbour (N/A; with no
+                        neighbour, an active i40e firmware LLDP agent is named as the likely
+                        cause). Other PCI IDs: no row
  mlx5.*                 ConnectX (mlx5_core) ethtool -S counters: RX starvation, NIC discards,
                         PHY symbol errors / pre-FEC BER, frame errors, PCIe path, datapath faults,
                         congestion, pause storms, module faults, PHY link-down events.
                         PHY/frame errors not growing in the window but high since boot
                         (>=1000, >=60/h over uptime): WARN
  mlx5.deep.*            -l deep: tool troubleshooting code, module/link FEC mismatch,
-                        effective BER since last clear, module ranges and lane fault flags
+                        effective BER since last clear, module ranges and lane fault flags;
+                        Rx >=5 dB below the median of the host's other linked ports with
+                        the same module (>=3 needed): WARN
                         (ports without carrier: link checks N/A, Rx power/LOS/CDR LOL not judged)
 
 Exit status (Nagios-compatible):

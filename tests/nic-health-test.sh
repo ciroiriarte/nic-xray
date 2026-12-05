@@ -1777,15 +1777,39 @@ for DEV in 0x158b 0x159b; do
     assert_eq "8086:${DEV#0x} gets no known_issue row" "0 no" "${#REC_SEV[@]} $([[ -e "$FIX/lldp_argv" ]] && echo yes || echo no)"
 done
 
-# Peer not observable: N/A (exit code unchanged), with the advisory in the evidence
+# Firmware LLDP agent active: lldpctl still decides (on X710 NVM 9.56 lldpd sees the peer, #60)
 printf 'Private flags for eth2:\ndisable-fw-lldp       : off\n' > "$FIX/priv_eth2"
 lldp_write eth2 7
 known_run 0x1572
-assert_eq "firmware LLDP agent on: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
-assert_eq "firmware LLDP agent on: lldpctl not run" "no" "$([[ -e "$FIX/lldp_argv" ]] && echo yes || echo no)"
-assert_eq "firmware LLDP agent evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == "PCI 8086:1572 (Intel X710): X710 enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B; exposure not visible from the host: firmware LLDP agent active (disable-fw-lldp: off)"* ]] && echo yes)"
+assert_eq "firmware LLDP agent on, peer visible: judged WARN" "WARN" "$(sev_of generic.known_issue eth2)"
+assert_eq "firmware LLDP agent on: lldpctl run" "eth2" "$(< "$FIX/lldp_argv")"
+assert_eq "firmware LLDP agent on: WARN evidence names the agent" "peer advertises 7 VLAN names (lldpctl; firmware LLDP agent active, disable-fw-lldp: off); PCI 8086:1572 (Intel X710): X710 enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B" "$(known_field REC_EVIDENCE)"
+lldp_write eth2 5
+known_run 0x1572
+assert_eq "firmware LLDP agent on, 5 names: OK" "OK" "$(sev_of generic.known_issue eth2)"
+assert_eq "firmware LLDP agent on: OK evidence names the agent" "yes" "$([[ "$(known_field REC_EVIDENCE)" == "peer advertises 5 VLAN names (lldpctl; firmware LLDP agent active, disable-fw-lldp: off), at or below the Junos default of 5;"* ]] && echo yes)"
+
+# Peer not observable: N/A (exit code unchanged), with the advisory in the evidence
+rm -f "$FIX/lldp_eth2"
+known_run 0x1572
+assert_eq "agent on, no neighbour: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+assert_eq "agent on, no neighbour: agent named as the cause" "yes" "$([[ "$(known_field REC_EVIDENCE)" == "PCI 8086:1572 (Intel X710): X710 enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B; exposure not visible from the host: no LLDP neighbour on eth2; firmware LLDP agent active, disable-fw-lldp: off, which may consume the peer's PDUs" ]] && echo yes)"
 assert_eq "N/A keeps the exit code" "OK 0" "$(compute_verdict; printf '%s %s' "$VERDICT" "$EXIT_CODE")"
 assert_eq "N/A metrics: PCI ID only" '"pci_id": "8086:1572"' "$(metrics_of generic.known_issue eth2)"
+# A tool problem stays the reported cause, the agent is not blamed for it
+printf '1\n' > "$FIX/lldp_rc"
+known_run 0x1572
+assert_eq "agent on, lldpctl failure: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
+assert_eq "agent on, lldpctl failure: agent not named" "yes" "$([[ "$(known_field REC_EVIDENCE)" == *"lldpctl exit 1 (lldpd not running?)" ]] && echo yes)"
+rm -f "$FIX/lldp_rc"
+lldp_write eth2 7
+# lldpctl timed out with the agent on: the timeout is the cause, the agent is not blamed
+# shellcheck disable=SC2329  # reached through TOOL_PATH[timeout]
+timeout_hang_agent() { return "$DEEP_TIMEOUT_RC"; }
+TOOL_PATH[timeout]=timeout_hang_agent
+known_run 0x1572
+assert_eq "agent on, lldpctl timeout: N/A, agent not named" "N/A yes" "$(sev_of generic.known_issue eth2) $([[ "$(known_field REC_EVIDENCE)" == *"exposure not visible from the host: lldpctl timed out after ${LLDP_TIMEOUT}s" ]] && echo yes)"
+TOOL_PATH[timeout]=timeout_pass
 
 printf 'Private flags for eth2:\ndisable-fw-lldp       : on\n' > "$FIX/priv_eth2"
 TOOL_PATH[lldpctl]=""
