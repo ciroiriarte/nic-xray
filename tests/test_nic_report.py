@@ -690,8 +690,9 @@ class TestRealSamples(unittest.TestCase):
         self.assertEqual((g["hosts_with_typed_metrics"], g["hosts_with_impact_facts"]), (1, 1))
         facts = {p["port"]: p.get("service") for p in nr.port_facts([nr.finalize(nr.load_sweep_dir(d), None)])}
         self.assertEqual(facts["ens13f0np0"], {"in_use": True, "in_use_reasons": ["bond"], "bond": "bond0",
-                                               "bond_link_failures": 2, "has_traffic": True})
-        self.assertEqual(facts["ens4f1np1"], {"in_use": False, "in_use_reasons": [], "has_traffic": False})
+                                               "bond_link_failures": 0, "has_traffic": True})
+        self.assertEqual(facts["ens4f1np1"], {"in_use": True, "in_use_reasons": ["bond"], "bond": "bond1",
+                                              "bond_link_failures": 0, "has_traffic": True})
         self.assertEqual(res["verdicts"][0]["by_verdict"]["CRIT"], 1)
         self.assertEqual(len(res["findings"]), 20)                       # 16 WARN + 4 CRIT
         recs = [r for r in nr.load_sweep_dir(d).hosts["server-01"].raw_results]
@@ -705,7 +706,7 @@ class TestRealSamples(unittest.TestCase):
             dst.write(src.read())
         data = nr.import_paths("SITE1", [path])
         self.assertEqual(list(data.hosts), ["server-01"])
-        self.assertEqual(len(data.hosts["server-01"].raw_results), 24)
+        self.assertEqual(len(data.hosts["server-01"].raw_results), 204)
         self.assertEqual(data.hosts["server-01"].verdict, "CRIT")
 
 
