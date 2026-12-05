@@ -11,7 +11,7 @@
   "mode": "absolute",
   "interval_s": 0,
   "elapsed_s": 0,
-  "capabilities": {"ethtool": true, "getopt": true, "readlink": true, "lspci": false, "devlink": true, "ip": false, "timeout": false, "journalctl": false, "mlxlink": false, "mstlink": false},
+  "capabilities": {"ethtool": true, "getopt": true, "readlink": true, "lspci": false, "devlink": true, "ip": false, "timeout": false, "journalctl": false, "lldpctl": false, "mlxlink": false, "mstlink": false},
   "summary": {"OK": 14, "WARN": 6, "CRIT": 1, "UNKNOWN": 3, "N/A": 3},
   "verdict": "CRIT",
   "exit_code": 2,

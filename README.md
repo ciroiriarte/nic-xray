@@ -69,7 +69,7 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
 | | MTU consistency | Checks member-to-master and member-to-member MTU mismatches |
 | **Switching** | LLDP peer | Connected switch name, port, and port description |
 | | Cisco ACI support | Automatic detection of ACI fabric switches via vendor TLVs |
-| | VLAN tagging (`-t`, `--vlan`) | Tagged VLANs with PVID identification |
+| | VLAN tagging (`-t`, `--vlan`) | Tagged VLANs with PVID identification; flags lists possibly truncated by the Junos 5 VLAN-name default |
 | **Optics** (`-o`, `--optics`) | SFP/QSFP type | Transceiver module identification |
 | | Tx/Rx power | Optical signal levels in dBm |
 | | Health status | OK / WARN / ALARM based on DOM thresholds |
@@ -117,6 +117,7 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
     interface, regardless of how many VLANs are configured. `nic-xray.sh` then shows at most
     5 VLANs for that port. The full list is enabled **per interface** (opt-in), with a
     platform-specific option:
+
     - **EX series:**
       ```
       set protocols lldp interface <interface> transmit-max-vlan-name-tlv
@@ -126,6 +127,23 @@ Originally developed for OpenStack node deployments, it is suitable for any Linu
       set protocols lldp interface <interface> transmit-max-vlan-tlv
       ```
     Reference: [Juniper — Configuring the Maximum Number of VLAN Name TLVs to Transmit](https://www.juniper.net/documentation/us/en/software/junos/multicast-l2/topics/task/layer-2-services-lldp-transmit-max-vlan-name-tlv.html)
+
+    > ✂️ **Possibly truncated VLAN lists:** with `--vlan`, `nic-xray.sh` flags a port whose
+    > single LLDP neighbour reports a SysName, has a SysDescr starting with `Juniper Networks`,
+    > and advertises **exactly 5** VLAN entries carrying a VLAN name (a bare PVID entry such as
+    > `VLAN: 260, pvid: yes` is not counted). The flag shows as:
+    >
+    > | Output | Flag |
+    > |---|---|
+    > | Table | `*` after the VLAN list, with a legend `* possibly truncated (Junos default: 5 VLAN names)` under the table |
+    > | CSV | `VLAN Possibly Truncated` column (`yes`/`no`) right after `VLAN` |
+    > | JSON | `"vlan_possibly_truncated": true\|false` next to `"vlan"` |
+    > | DOT/SVG/PNG | italic *possibly truncated* line on the edge label |
+    >
+    > The VLAN list itself (`vlan` in JSON and CSV) never carries the `*`. A port with exactly
+    > 5 VLANs is flagged too: check the switch configuration before acting on it. The VLAN-name
+    > count is a proxy calibrated for Junos `transmit-max-vlan-tlv`; it does not measure the PDU
+    > size, so other TLVs that grow the PDU are not seen.
 
     > ⚠️ **Do not enable it with `interface all`.** The option fills the LLDP PDU up to the
     > interface MTU: each VLAN Name TLV costs about 9 B plus the VLAN name, so a trunk with a
@@ -664,12 +682,14 @@ Device         Driver      Firmware                 Interface   MAC Address     
 
 ```
 $ sudo nic-xray.sh --all -s
-NUMA │ PCI Slot    │ NIC Vendor        │ NIC Model                                  │ Device       │ Driver    │ Firmware               │ Interface │ MAC Address       │ MTU  │ Link │ Speed/Duplex     │ Parent Bond │ Bond MAC          │ LACP Status                    │ VLAN                │ SFP Type   │ Optics Tx │ Optics Rx    │ Switch Name           │ Port Name        │ Port Descr
----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0    │ Embedded    │ Intel Corporation │ Ethernet Controller X710 for 10GbE SFP+    │ 0000:19:00.0 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno1np0   │ XX:XX:XX:XX:XX:01 │ 9100 │ up   │ 10000Mb/s (Full) │ bond0       │ XX:XX:XX:XX:XX:01 │ AggID:1 Peer:AA:BB:CC:DD:EE:01 │ 100;101;102;110;111 │ 10GBASE-SR │ -2.38 OK  │ -2.98 OK     │ switch-01.example.net │ ifname xe-0/0/2  │ xe-0/0/2
-     │             │                   │                                            │ 0000:19:00.1 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno2np1   │ XX:XX:XX:XX:XX:02 │ 9100 │ up   │ 10000Mb/s (Full) │ bond1       │ XX:XX:XX:XX:XX:02 │ AggID:1 Peer:AA:BB:CC:DD:EE:02 │ 200;201;202;211;212 │ 25GBASE-SR │ -1.09 OK  │ -2.84 OK     │ switch-01.example.net │ ifname xe-0/0/3  │ xe-0/0/3
+NUMA │ PCI Slot    │ NIC Vendor        │ NIC Model                                  │ Device       │ Driver    │ Firmware               │ Interface │ MAC Address       │ MTU  │ Link │ Speed/Duplex     │ Parent Bond │ Bond MAC          │ LACP Status                    │ VLAN                 │ SFP Type   │ Optics Tx │ Optics Rx    │ Switch Name           │ Port Name        │ Port Descr
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0    │ Embedded    │ Intel Corporation │ Ethernet Controller X710 for 10GbE SFP+    │ 0000:19:00.0 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno1np0   │ XX:XX:XX:XX:XX:01 │ 9100 │ up   │ 10000Mb/s (Full) │ bond0       │ XX:XX:XX:XX:XX:01 │ AggID:1 Peer:AA:BB:CC:DD:EE:01 │ 100;101;102;110;111* │ 10GBASE-SR │ -2.38 OK  │ -2.98 OK     │ switch-01.example.net │ ifname xe-0/0/2  │ xe-0/0/2
+     │             │                   │                                            │ 0000:19:00.1 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno2np1   │ XX:XX:XX:XX:XX:02 │ 9100 │ up   │ 10000Mb/s (Full) │ bond1       │ XX:XX:XX:XX:XX:02 │ AggID:1 Peer:AA:BB:CC:DD:EE:02 │ 200;201;202;211;212* │ 25GBASE-SR │ -1.09 OK  │ -2.84 OK     │ switch-01.example.net │ ifname xe-0/0/3  │ xe-0/0/3
      │             │                   │                                            │ 0000:19:00.2 │ i40e      │ 9.50 0x8000f25e 23.0.8 │ eno3np2   │ XX:XX:XX:XX:XX:03 │ 1500 │ down │ N/A (N/A)        │ None        │ N/A               │ N/A                            │ N/A                 │ 10GBASE-SR │ -2.45 OK  │ -26.78 ALARM │                       │                  │ N/A
 ...
+
+* possibly truncated (Junos default: 5 VLAN names)
 ```
 
 ### Filtering — link down only
@@ -749,13 +769,15 @@ Health status: **OK** (within normal range), **WARN** (approaching threshold), *
 
 ```
 $ sudo nic-xray.sh --all --metrics=6
-NUMA   PCI Slot      NIC Vendor          NIC Model                                    Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Bond MAC            LACP Status                      VLAN                  SFP Type     Optics Tx   Optics Rx      Throughput                   Packets/s         Drops       Errors      FIFO Errors   Switch Name             Port Name          Port Descr
---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.0   i40e        9.50 0x8000f25e 23.0.8   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         XX:XX:XX:XX:XX:01   AggID:1 Peer:AA:BB:CC:DD:EE:01   100;101;102;110;111   10GBASE-SR   -2.37 OK    -2.99 OK       Rx:45.0 Kbps Tx:64.7 Kbps     Rx:17 Tx:8        Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.example.net   ifname xe-0/0/2    xe-0/0/2
-       PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.1   i40e        9.50 0x8000f251 23.0.8   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         XX:XX:XX:XX:XX:06   AggID:1 Peer:AA:BB:CC:DD:EE:04   502                   25GBASE-SR   -2.79 OK    -2.50 OK       Rx:36.0 Mbps Tx:15.0 Mbps     Rx:1664 Tx:1489   Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.example.net   ifname et-0/0/39   et-0/0/39
+NUMA   PCI Slot      NIC Vendor          NIC Model                                    Device         Driver      Firmware                 Interface   MAC Address         MTU    Link   Speed/Duplex       Parent Bond   Bond MAC            LACP Status                      VLAN                   SFP Type     Optics Tx   Optics Rx      Throughput                   Packets/s         Drops       Errors      FIFO Errors   Switch Name             Port Name          Port Descr
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+0      Embedded      Intel Corporation   Ethernet Controller X710 for 10GbE SFP+      0000:19:00.0   i40e        9.50 0x8000f25e 23.0.8   eno1np0     XX:XX:XX:XX:XX:01   9100   up     10000Mb/s (Full)   bond0         XX:XX:XX:XX:XX:01   AggID:1 Peer:AA:BB:CC:DD:EE:01   100;101;102;110;111*   10GBASE-SR   -2.37 OK    -2.99 OK       Rx:45.0 Kbps Tx:64.7 Kbps     Rx:17 Tx:8        Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.example.net   ifname xe-0/0/2    xe-0/0/2
+       PCIe Slot 3   Intel Corporation   Ethernet Controller XXV710 for 25GbE SFP28   0000:5e:00.1   i40e        9.50 0x8000f251 23.0.8   ens3f1np1   XX:XX:XX:XX:XX:06   9100   up     25000Mb/s (Full)   bond3         XX:XX:XX:XX:XX:06   AggID:1 Peer:AA:BB:CC:DD:EE:04   502                    25GBASE-SR   -2.79 OK    -2.50 OK       Rx:36.0 Mbps Tx:15.0 Mbps     Rx:1664 Tx:1489   Rx:0 Tx:0   Rx:0 Tx:0   Rx:0 Tx:0     switch-01.example.net   ifname et-0/0/39   et-0/0/39
 ...
 
 📊 Metrics sampled over 6s
+
+* possibly truncated (Junos default: 5 VLAN names)
 ```
 
 ### CSV output
@@ -782,9 +804,9 @@ Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Spee
 
 ```
 $ sudo nic-xray.sh --all --metrics=6 --output csv
-NUMA,PCI Slot,NIC Vendor,NIC Model,Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,Bond MAC,LACP Status,VLAN,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Rx bps,Tx bps,Rx pps,Tx pps,Rx Drops,Tx Drops,Rx Errors,Tx Errors,Rx FIFO Errors,Tx FIFO Errors,Sample Duration (s),Switch Name,Port Name,Port Descr
-"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","N/A","N/A","98;99;100;101;102;108;200;301;302;304","10GBASE-SR","AVAGO","850nm","-2.30","OK","-3.15","OK","1","35256","25416","32","26","0","0","0","0","0","0","6","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
-"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","N/A","N/A","N/A","10GBASE-SR","AVAGO","850nm","-40.00","ALARM","-33.01","ALARM","1","0","0","0","0","0","0","0","0","0","0","6","","","N/A"
+NUMA,PCI Slot,NIC Vendor,NIC Model,Device,Driver,Firmware,Interface,MAC Address,MTU,MTU Warn,Link,Speed/Duplex,Speed Mb/s,Duplex,Parent Bond,Bond MAC,LACP Status,VLAN,VLAN Possibly Truncated,SFP Type,SFP Vendor,Wavelength,Tx Power (dBm),Tx Status,Rx Power (dBm),Rx Status,Lane Count,Rx bps,Tx bps,Rx pps,Tx pps,Rx Drops,Tx Drops,Rx Errors,Tx Errors,Rx FIFO Errors,Tx FIFO Errors,Sample Duration (s),Switch Name,Port Name,Port Descr
+"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.0","ixgbe","0x800009e1, 1.3227.0","ens6f0","XX:XX:XX:XX:XX:01","9216","","up","10000Mb/s (Full)","10000","full","None","N/A","N/A","98;99;100;101;102;108;200;301;302;304","no","10GBASE-SR","AVAGO","850nm","-2.30","OK","-3.15","OK","1","35256","25416","32","26","0","0","0","0","0","0","6","switch-01.example.net","ifname gigabitethernet0/1/1","GE0/1/1"
+"0","0000:05:00","Intel Corporation","82599ES 10-Gigabit SFI/SFP+ Network Connection","0000:05:00.1","ixgbe","0x800009e1, 1.3227.0","ens6f1","XX:XX:XX:XX:XX:02","1500","","down","N/A (N/A)","","","None","N/A","N/A","N/A","no","10GBASE-SR","AVAGO","850nm","-40.00","ALARM","-33.01","ALARM","1","0","0","0","0","0","0","0","0","0","0","6","","","N/A"
 ```
 
 ### JSON output
@@ -809,6 +831,7 @@ $ sudo nic-xray.sh --output json --all
     "bond_mac": "XX:XX:XX:XX:XX:01",
     "lacp_status": "AggID:1 Peer:AA:BB:CC:DD:EE:01",
     "vlan": "100;101;102;110;111",
+    "vlan_possibly_truncated": true,
     "optics": {
       "sfp_type": "10GBASE-SR",
       "vendor": "DELL EMC",
@@ -916,13 +939,15 @@ Design and rationale: [`docs/design/nic-health.md`](docs/design/nic-health.md). 
 | Temperature | `generic.temperature` | hwmon sensors (critical → CRIT, within 10 °C → WARN) |
 | Firmware/driver health | `generic.devlink.health.*` | `devlink health` reporters (device and port) |
 | Link stability | `generic.link.state`, `generic.link.flaps`, `generic.link.lookback` | no carrier on a port in use (bond/bridge member, VLAN, SR-IOV VFs, global address; spare ports N/A, WARN if they had link this boot; `ip` missing → UNKNOWN); sysfs `carrier_changes` (in the window); driver link-down messages in the kernel journal over the last `-L` minutes |
+| Firmware recovery | `generic.fw.recovery` | i40e/ice `Firmware recovery mode detected` for the port's PCI function in the same journal read → CRIT (a row only when found) |
+| Known PCI issues | `generic.known_issue` | ⚠️ Intel X710 (PCI `8086:1572`, not XXV710 or E810) enters firmware recovery mode on LLDP PDUs ≥ ~1500 B: the LLDP peer advertising more than the Junos default of 5 VLAN names (`lldpctl IFACE`, matching ports only) → WARN, ≤ 5 → OK; peer not visible (no `lldpctl` or `timeout`, no neighbour, i40e firmware LLDP agent on: `disable-fw-lldp off`) → N/A, exit code unchanged (a hung lldpd makes each matching port wait up to `LLDP_TIMEOUT`, 10 s by default). The VLAN-name count is a proxy calibrated for Junos `transmit-max-vlan-tlv`, not a PDU-size measurement. Other PCI IDs get no row ([#57](https://github.com/ciroiriarte/nic-xray/issues/57)) |
 | NVIDIA ConnectX (`mlx5_core`) | `mlx5.rx.starvation`, `mlx5.nic.discards`, `mlx5.phy.errors`, `mlx5.frame.errors`, `mlx5.pcie.path`, `mlx5.datapath.faults`, `mlx5.congestion`, `mlx5.pause.storm`, `mlx5.module`, `mlx5.link.phy_down` | `ethtool -S` (aggregate counters) |
 | Deep mode (`-l deep`) | `mlx5.deep.troubleshooting`, `mlx5.deep.fec`, `mlx5.deep.ber`, `mlx5.deep.module`, `mlx5.deep.rx_peers` (Rx ≥ 5 dB below the host's other ports with the same module) | `mlxlink` / `mstlink -d <BDF> -m -c` |
 
 ### 🧰 Requirements and optional tools
 
 - **Required:** Bash ≥ 4.4, root, `ethtool`, `getopt` (util-linux), `readlink` (coreutils).
-- **Optional:** `lspci` (pciutils, model names), `devlink` and `ip` (iproute2, health reporters and port-in-use addresses), `timeout` (coreutils, required for `-l deep`), `journalctl` (systemd, link-down look-back).
+- **Optional:** `lspci` (pciutils, model names), `devlink` and `ip` (iproute2, health reporters and port-in-use addresses), `timeout` (coreutils, required for `-l deep` and the `generic.known_issue` lldpctl query), `journalctl` (systemd, link-down and firmware recovery look-back), `lldpctl` (lldpd, X710 LLDP exposure for `generic.known_issue`).
 - **Deep mode on ConnectX:** `mstflint` (distribution package, provides `mstlink`) or NVIDIA MFT (`mlxlink`, proprietary, install manually). Both are validated on hardware and give identical verdicts; MFT also reports the PHY `Link Down Counter`. MFT's `install.sh --without-kernel` is enough: `mlxlink -d <BDF>` works without the MFT kernel module (no DKMS build), via the `mft-mlx5` package. Vendor tools are never bundled or downloaded.
 
 Check what is available, without root:
@@ -947,7 +972,7 @@ sudo nic-health.sh -O json > health.json   # for monitoring or later comparison
 |---|---|
 | `-i`, `--interface IFACE` | Evaluate only IFACE (repeatable) |
 | `-I`, `--interval SEC` | Sampling window, 0–3600 s (default 5, for sweeps and monitoring; 30+ for troubleshooting). `0` = totals since boot |
-| `-L`, `--lookback MIN` | Link-down look-back in the kernel journal, 0–1440 min (default 60, current boot only). `0` = off |
+| `-L`, `--lookback MIN` | Link-down and firmware recovery look-back in the kernel journal, 0–1440 min (default 60, current boot only). `0` = off |
 | `-O`, `--output FORMAT` | `table` (default), `csv`, `json` |
 | `-l`, `--level LEVEL` | `basic` (default, passive) or `deep` (vendor tool queries) |
 | `-a`, `--all` | Table: also list OK and N/A rows (CSV/JSON always contain every row) |
@@ -1198,4 +1223,4 @@ Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for gui
 **Ciro Iriarte**
 
 - **Created**: 2025-06-05
-- **Updated**: 2026-11-29
+- **Updated**: 2026-12-04

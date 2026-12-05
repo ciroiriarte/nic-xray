@@ -11,7 +11,7 @@
   "mode": "delta",
   "interval_s": 5,
   "elapsed_s": 5.01,
-  "capabilities": {"ethtool": true, "getopt": true, "readlink": true, "lspci": false, "devlink": true, "ip": false, "timeout": true, "journalctl": false, "mlxlink": false, "mstlink": true},
+  "capabilities": {"ethtool": true, "getopt": true, "readlink": true, "lspci": false, "devlink": true, "ip": false, "timeout": true, "journalctl": false, "lldpctl": false, "mlxlink": false, "mstlink": true},
   "summary": {"OK": 4, "WARN": 0, "CRIT": 0, "UNKNOWN": 0, "N/A": 0},
   "verdict": "OK",
   "exit_code": 0,

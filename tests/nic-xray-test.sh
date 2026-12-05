@@ -457,6 +457,82 @@ if $HAVE_AWK; then
     done
 fi
 
+# --- Issue #57: VLAN list possibly truncated by the Junos VLAN-name TLV limit ---
+load_functions parse_lldp_vlans
+for C in LLDP_VLAN_RE JUNOS_DEFAULT_MAX_VLAN_NAMES JUNIPER_SYSDESCR_PREFIX; do
+    LINE=$(grep -m1 "^$C=" "$SCRIPT") || { echo "❌ constant $C not found in $SCRIPT"; exit 1; }
+    eval "$LINE"
+done
+JUNOS_DESCR="Juniper Networks, Inc. qfx5120-48y-8c Ethernet Switch, kernel JUNOS 23.4R2-S4.11"
+ARISTA_DESCR="Arista Networks EOS version 4.28.3M running on an Arista Networks DCS-7050SX3-48YC8"
+lldp_neighbor() {  # lldp_neighbor <iface> <VLAN line body...>: one lldpctl neighbour block
+    local V
+    printf -- '----\nInterface:    %s, via: LLDP, RID: 1, Time: 0 day, 00:00:11\n' "$1"
+    printf '  Chassis:\n    SysName:      sw01\n  Port:\n    PortID:       ifname xe-0/0/2\n'
+    shift
+    for V in "$@"; do printf '  VLAN:         %s\n' "$V"; done
+    printf '  Unknown TLVs:\n    TLV:          OUI: 00,80,C2, SubType: 7, Len: 5 07,00,00,02,3D\n'
+}
+named() { local N; for N in "$@"; do printf '%s, pvid: no vlan-%s\n' "$N" "$N"; done; }
+pvlan() {  # pvlan <label> <expected VLAN_INFO> <expected name count> <expected trunc> <descr> <lldp text>
+    parse_lldp_vlans "$6" "$5"
+    assert_eq "$1: VLAN_INFO"   "$2" "$VLAN_INFO"
+    assert_eq "$1: name count"  "$3" "$VLAN_NAME_COUNT"
+    assert_eq "$1: truncated"   "$4" "$VLAN_TRUNC"
+}
+mapfile -t N4 < <(named 100 101 102 110)
+mapfile -t N5 < <(named 100 101 102 110 111)
+mapfile -t N6 < <(named 100 101 102 110 111 112)
+pvlan "PVID only (no name)"   "260[P]"           0 no  "$JUNOS_DESCR" "$(lldp_neighbor eno1 '260, pvid: yes')"
+pvlan "named PVID"            "260[P];100"       2 no  "$JUNOS_DESCR" "$(lldp_neighbor eno1 '260, pvid: yes vlan-260' '100, pvid: no vlan-100')"
+pvlan "no VLAN TLVs"          "N/A"              0 no  "$JUNOS_DESCR" "$(lldp_neighbor eno1)"
+pvlan "4 names, Juniper"      "100;101;102;110"  4 no  "$JUNOS_DESCR" "$(lldp_neighbor eno1 "${N4[@]}")"
+pvlan "5 names, Juniper"      "100;101;102;110;111" 5 yes "$JUNOS_DESCR" "$(lldp_neighbor eno1 "${N5[@]}")"
+pvlan "6 names, Juniper"      "100;101;102;110;111;112" 6 no "$JUNOS_DESCR" "$(lldp_neighbor eno1 "${N6[@]}")"
+pvlan "5 names, non-Juniper"  "100;101;102;110;111" 5 no  "$ARISTA_DESCR" "$(lldp_neighbor eno1 "${N5[@]}")"
+pvlan "5 names, no SysName"   "100;101;102;110;111" 5 no  ""              "$(lldp_neighbor eno1 "${N5[@]}")"
+pvlan "5 names + PVID-only"   "260[P];100;101;102;110;111" 5 yes "$JUNOS_DESCR" "$(lldp_neighbor eno1 '260, pvid: yes' "${N5[@]}")"
+pvlan "two neighbours, 5 names each" "100;101;102;110;111;100;101;102;110;111" 10 no "$JUNOS_DESCR" \
+    "$(lldp_neighbor eno1 "${N5[@]}"; lldp_neighbor eno1 "${N5[@]}")"
+pvlan "two neighbours, 5 names total" "100;101;102;110;111" 5 no "$JUNOS_DESCR" \
+    "$(lldp_neighbor eno1 "${N5[@]:0:3}"; lldp_neighbor eno1 "${N5[@]:3}")"
+# LLDP-MED "VLAN: priority" style lines are not VLAN IDs
+pvlan "LLDP-MED VLAN line ignored" "N/A" 0 no "$JUNOS_DESCR" "$(lldp_neighbor eno1 'priority')"
+
+# VLAN_INFO is byte-identical to the parser it replaced (pre-#57 collect_data, verbatim)
+old_vlan_parser() {
+    local LLDP_OUTPUT="$1" LINE VLAN_ID PVID VLAN_INFO=""
+    while IFS= read -r LINE; do
+        VLAN_ID=$(echo "$LINE" | awk -F'VLAN: ' '{print $2}' | awk -F', ' '{print $1}'|awk '{ print $1 }')
+        PVID=$(echo "$LINE" | awk -F'pvid: ' '{print $2}' | awk '{print $1}')
+        [[ $PVID == "yes" ]] && VLAN_INFO+="${VLAN_ID}[P];" || VLAN_INFO+="${VLAN_ID};"
+    done <<< "$(echo "$LLDP_OUTPUT" | grep -E 'VLAN:\s+[0-9]')"
+    VLAN_INFO=${VLAN_INFO%, }
+    VLAN_INFO="${VLAN_INFO%;}"
+    [[ -z "$VLAN_INFO" ]] && VLAN_INFO="N/A"
+    printf '%s' "$VLAN_INFO"
+}
+if $HAVE_AWK; then
+    SAMPLES=("$(lldp_neighbor eno1 '260, pvid: yes')"
+             "$(lldp_neighbor eno1 '260, pvid: yes vlan-260' "${N6[@]}")"
+             "$(lldp_neighbor eno1 "${N5[@]}"; lldp_neighbor eno2 '501, pvid: no vlan-501')"
+             "$(lldp_neighbor eno1 'priority')")
+    # Real lldpctl captures, when present in the working tree (not tracked)
+    for F in "${SCRIPT%/*}"/references/lldp-*.txt; do
+        [[ -f "$F" ]] && SAMPLES+=("$(< "$F")")
+    done
+    for S in "${SAMPLES[@]}"; do
+        parse_lldp_vlans "$S"
+        assert_eq "VLAN_INFO same as old parser ($(grep -m1 -o 'Interface: *[^,]*' <<< "$S"))" \
+            "$(old_vlan_parser "$S")" "$VLAN_INFO"
+    done
+fi
+
+# The truncation flag never reaches DATA_VLAN (DOT splits it on ';', nic-report drops "111*")
+# shellcheck disable=SC2016  # literal $VLAN_INFO in the pattern
+assert_eq "DATA_VLAN stores the plain list" "1" "$(grep -c 'DATA_VLAN\[ROW_COUNT\]="\$VLAN_INFO"' "$SCRIPT")"
+assert_eq "no mark appended to DATA_VLAN" "0" "$(grep -c 'DATA_VLAN\[[^]]*\]+=' "$SCRIPT")"
+
 echo
 if (( FAIL > 0 )); then
     echo "❌ $FAIL failed, $PASS passed"

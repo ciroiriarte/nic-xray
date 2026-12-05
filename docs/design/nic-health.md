@@ -5,7 +5,7 @@
 | **Status** | 📝 Draft — approved direction, no code yet |
 | **Author** | Ciro Iriarte |
 | **Created** | 2026-10-19 |
-| **Updated** | 2026-10-20 |
+| **Updated** | 2026-12-04 |
 | **Reviewers** | Claude (author of first draft), Codex, Antigravity (advisor reviews in `.omc/artifacts/ask/`) |
 
 ---
@@ -18,10 +18,10 @@
 | Separate repository? | ❌ No. Same repo, same conventions, same release tag (tandem versioning per `CLAUDE.md` §6). |
 | Add a `--health` column to `nic-xray.sh`? | ❌ Not initially. Revisit only for a cheap, generic, opt-in summary with a stable schema that does not touch default or watch-mode behaviour. |
 | Discovery | Own minimal sysfs + `ethtool -i` discovery. **No** dependency on `nic-xray.sh --output json` or `jq`. |
-| Code layout | **v1: single file** with per-driver functions. Split into modules only when a second vendor lands, using a fixed, trusted manifest (§9.2). |
+| Code layout | **v1: single file** with per-driver functions. Split into modules only when a second vendor lands, using a fixed, trusted manifest (§9.2). A PCI-ID quirk table under `generic.` (§6.1.1) is not a second vendor. |
 | Default behaviour | **Passive, read-only**: `ethtool -S`, sysfs, devlink health state, RDMA `hw_counters`. |
 | Vendor tools | Opt-in `--level deep`; **query-only allowlist**, with timeouts. Never auto-installed or downloaded (§8). |
-| Missing data | Always `UNKNOWN`, never silently `OK`. |
+| Missing data | Always `UNKNOWN`, never silently `OK`. One exception: an advisory whose exposure is only visible outside the host (`generic.known_issue`, §6.1.1) is `N/A` when it cannot be observed. |
 
 ---
 
@@ -34,7 +34,7 @@
 - Be safe to run on production hosts by default.
 
 ### Non-goals
-- Topology, LLDP, bonding, or VLAN inventory. That stays in `nic-xray.sh`.
+- Topology, LLDP, bonding, or VLAN inventory. That stays in `nic-xray.sh`. Exception (#57): `generic.known_issue` reads the LLDP peer's VLAN-name count with `lldpctl`, only on ports whose PCI ID has a known advisory, as exposure evidence for a hardware fault (§6.1.1). It is not inventory and is never collected on other ports.
 - Firmware updates, configuration changes, resets, link tests, or any write operation.
 - Long-term time-series storage. Use Prometheus or a similar system for that; this tool takes a snapshot plus a short delta.
 
@@ -165,8 +165,25 @@ Most mlx5 counters are cumulative since driver load, so absolute values alone ar
 | Port | Link flaps | `carrier_changes` (sysfs) | Δ>0 → `WARN`. Historical totals are informational only. A counter present at T0 but gone at T1 → `UNKNOWN`. Driver `link_down_events_phy` (mlx5 `ethtool -S`) moves to the mlx5 module (Phase 3) since it is not generic |
 | Port | Link state | sysfs `carrier`/`operstate`, `flags` (IFF_UP), `master`, `upper_*`, `device/sriov_numvfs`, `carrier_up_count`; `ip -o addr show dev IFACE scope global` | No carrier on a port in use (master, upper device, SR-IOV VFs or global address) → `WARN`; bond master also down → `CRIT` (admin-down bond → `N/A`). Spare port without link or admin down → `N/A`. Never spare by default: `ip` missing/failed → `UNKNOWN`; `carrier_up_count` > 1 with no use found → `WARN`. Carrier with operstate dormant/lowerlayerdown/testing → `WARN`. Admin state alone cannot separate spare from used ports: provisioning brings every port up, and spare ports show `carrier_up_count=1`/`carrier_down_count=1` from driver init (#12) |
 | Port | Link-down look-back | `journalctl -k --since -<MIN>min` (one query per run, bounded by `timeout`); driver lines whose interface word is followed by a link-down phrase (mlx5 `Link down`, ice/i40e/ixgbe/igb/bnxt_en `NIC Link is Down`, tg3 `Link is down.`); `carrier_down_count` as context | ≥1 → `WARN`; ≥3 while `carrier_changes` also grows in the window → `CRIT`. History alone never exceeds `WARN`. Bond/bridge lines (`(slave IFACE):`, `port N(IFACE)`) are not counted. Link-up lines are ignored (kernel rate-limiting makes downs the reliable floor). `journalctl` missing or no kernel journal for this boot → one host `N/A` row; failed or timed-out query → host `UNKNOWN`; never `0` on failure (#9) |
+| Port | Firmware recovery mode (`generic.fw.recovery`) | The same look-back journal read: a word equal to the port's `BDF:` followed by `Firmware recovery mode detected` (i40e and ice log it per PCI function, not per netdev) | Found → `CRIT`, also with `-I 0`: the firmware stays in recovery mode, with port functions limited, until it is recovered, so history is the current state. An event detector: a row only when the message is found. Metrics: `recovery_messages`, `window_min` |
+| Port | Known PCI issue (`generic.known_issue`) | sysfs `vendor`/`device`; on matching ports only: `ethtool --show-priv-flags`, `lldpctl IFACE` (§6.1.1) | Peer advertises > 5 VLAN names → `WARN`; ≤ 5 → `OK`; peer not observable → `N/A`; unreadable PCI ID → `N/A`; other PCI IDs → no row |
 | Port | FEC mode/stats | `ethtool --show-fec` (where supported) | mode mismatch vs speed expectation → `WARN`. ⏳ **Deferred**: no validation host exposes FEC statistics (mlx5, ice, ixgbe, sfc, e1000e all checked) |
 | Port | Ring sizing context | `ethtool -g` | feeds hints only |
+
+#### 6.1.1 Known PCI issues (#57)
+
+A data table at the top of the script (`KNOWN_ISSUE_PCI_IDS` with parallel name, advisory, hint and reference arrays) lists PCI vendor:device IDs with a known fault. The match is on the PCI ID, **never on the driver**: `i40e` also drives the XXV710 (`8086:158b`), which was tested and is not affected.
+
+| PCI ID | NIC | Advisory | Tested not affected |
+|---|---|---|---|
+| `8086:1572` | Intel X710 | Enters firmware recovery mode on received LLDP PDUs ≥ ~1500 B | XXV710 `8086:158b` up to 4855 B; E810 `8086:159b` (`ice`) up to 4923 B |
+
+- **Exposure signal:** the VLAN-name entries the LLDP peer advertises (`lldpctl IFACE`; lines `VLAN: ID, pvid: yes|no NAME` with a name; per neighbour, the highest count wins). Junos sends 5 by default (`JUNOS_DEFAULT_MAX_VLAN_NAMES`); more means the port was configured with `transmit-max-vlan-tlv` / `transmit-max-vlan-name-tlv`, which grows the PDU. Same counting rule as nic-xray's possibly-truncated VLAN flag.
+- **Severity:** > 5 → `WARN` (hint: remove those statements from the switch port, keep the Junos default); ≤ 5 → `OK`.
+- **Not observable → `N/A`**, with the advisory in the evidence: the i40e firmware LLDP agent is active (`disable-fw-lldp: off` in `ethtool --show-priv-flags`; it consumes received LLDP frames, so lldpd never sees them), `lldpctl` is missing or fails (lldpd not running), `timeout` is missing, or there is no neighbour. This is the explicit exception to "missing data → `UNKNOWN`" (§1): the source is the switch, not the host, so the host cannot fix it and the exit code must not change. `disable-fw-lldp on` is **not** claimed as a mitigation (untested).
+- **Not a vendor module:** a quirk table under `generic.` keyed on PCI IDs is not the "second vendor" of §1/§12 Phase 7, so it does not trigger the module split (§9.2).
+- `lldpctl` runs only on matching ports, always bounded by `timeout` (`LLDP_TIMEOUT`, default 10 s; without `timeout` it is not run and the row is `N/A`): when lldpd hangs, **each X710 port may wait up to `LLDP_TIMEOUT`**, then reports `N/A` with `lldpctl timed out after Ns`.
+- **Proxy limits:** the VLAN-name count is calibrated for Junos `transmit-max-vlan-tlv` (default 5). It does not measure PDU size, so other TLVs that grow the PDU are not seen. Metrics: `pci_id` always; `vlan_names`, `vlan_names_limit` when the peer is visible.
 
 ### 6.2 `mlx5_core` — Ethernet counters (`ethtool -S`)
 
@@ -293,6 +310,7 @@ Explicit consent boundary. Never runs unless requested.
 - Resolve each capability through a **lookup chain** held in variables (no magic strings), for example `LINK_TOOLS=(mlxlink mstlink)`.
 - `--check-tools` prints a table: capability → tool found / missing → checks disabled → where to get it.
 - A missing tool means the affected checks are `UNKNOWN`/`N/A`, with an install hint. The run never fails because of it.
+- `lldpctl` (package `lldpd`, role "X710 LLDP exposure") is an optional tool: only `generic.known_issue` on matching ports uses it (§6.1.1). No CLI option.
 
 ### 8.2 Packaging
 - **OBS spec / Debian control:** `Recommends:` or `Suggests: mstflint`, plus `pciutils` and `iproute2` (devlink). **Never** MFT, which distros cannot ship.
@@ -371,6 +389,8 @@ Explicit consent boundary. Never runs unless requested.
 | `generic.link.state` | `carrier` (bool), `operstate`, `carrier_up_count`, `carrier_down_count`; service impact (P3): `in_use` (bool) and `in_use_reasons` (subset of `bond`, `bridge`, `upper`, `sriov_vfs`, `global_address`, in that order), `in_use_reasons_complete` (only `false`, when addresses could not be checked), `bond`, `bond_link_failures`, `rx_bytes`, `tx_bytes` (sampled counters) |
 | `generic.link.flaps` | `carrier_changes` (counter) |
 | `generic.link.lookback` | `link_downs`, `window_min`, `carrier_down_count` |
+| `generic.fw.recovery` | `recovery_messages`, `window_min` |
+| `generic.known_issue` | `pci_id`; `vlan_names` (highest of any neighbour), `vlan_names_limit` when the peer is visible |
 | `mlx5.*` (§6.2 rules) | every counter of the rule the driver exposes, by its `ethtool -S` name (counter; zeros included, INFO counters and `rx_bits_phy` too); `mlx5.pcie.path`: `outbound_pci_stalled_rd_pct`, `outbound_pci_stalled_wr_pct`, `outbound_pci_buffer_overflow_pct` (gauges); `mlx5.phy.errors`: `pre_fec_ber`, `pre_fec_ber_estimated` (from link speed × window), `pre_fec_ber_judged` (false on PAM4 lanes); all three absent when no BER is computed (no bit count, or FEC off) |
 | `mlx5.deep.troubleshooting` | `status_opcode`, `group_opcode` (integers), `recommendation` |
 | `mlx5.deep.fec` | `fec`, `compliance`, `fec_mismatch` (bool) |
@@ -429,6 +449,7 @@ Explicit consent boundary. Never runs unless requested.
 | 2026-10-20 | Phase 3 on pve-01..04, pbs-01 (+ non-mlx5 hosts) | CX-6 Lx fw 26.47.1026 | All 25G AOC ports (SFP-25G-AO03) run with FEC Off. pve-01 has four ports with growing `rx_symbol_err_phy`/`rx_crc_errors_phy` (up to ~15/s; 61M since boot on `ens1f0np0`) at healthy RX power → `CRIT` + FEC hint. pve-02..04 clean. Non-mlx5 hosts get no `mlx5.*` records. `make test`: 122 tests (bash 5.3 and 4.4). Codex review: 4 findings, 3 fixed (`rx_bits_phy` reset/vanish now `UNKNOWN`; overflow-safe BER, lane and `fmt_sci` math; `outbound_pci_buffer_overflow` gauge added). The gauge-delta finding was disproved by test. 20-digit (unsigned 64-bit) counters are handled in `delta()` by splitting at 18 digits (400G `rx_bits_phy` passes 2⁶³ after ~266 days) |
 | 2026-10-20 | Phase 5 deep mode on pve-01 (mstflint 4.31.0 installed from Debian for this) | CX-6 Lx fw 26.47.1026 | All 8 ports: the module Compliance says "25GAUI C2M AOC with FEC" but the link runs "No FEC" → `mlx5.deep.fec` `WARN`. Effective BER since the last clear: 5E-10, 8E-11, 3E-11 and 6E-12 on the erroring ports (`WARN`); a clean port prints `15E-255`, shown as `~0`. mstlink's own troubleshooting says "No issue was observed" (opcode 0). pbs-01 (no tool) → `N/A`; non-mlx5 hosts → no deep records. `make test`: 235 tests (bash 5.3 and 4.4) |
 | 2026-10-20 | Deep mode, both backends, on one host: 2× ConnectX-6 Dx (100G SR4) + 2× ConnectX-6 Lx (25G SR), 8 ports | CX-6 Dx fw 22.49.1014, CX-6 Lx fw 26.49.1014 / Ubuntu 24.04, 7.0.0-30-generic | **mstflint 4.26.0** (Ubuntu package) and **NVIDIA MFT 4.34.1-25** (LTS, `install.sh --without-kernel`: no `kernel-mft-dkms`, no `mst start`; `mlxlink -d <BDF>` works through `mft-mlx5`). Same 32 deep rows with identical severities on both; values differ only by gauge noise. Every key the parser reads is present under the same name in both. MFT adds `Link Down Counter` (331, equal to `link_down_events_phy`) and `Link Error Recovery Counter`; mstflint 4.26 prints neither (4.31.0 does print `Link Down Counter`). Found a 25G link with effective BER 3E-9 (`WARN`) and growing symbol errors (`mlx5.phy.errors` `CRIT`) from a dirty fiber (Rx -7.75 dBm). Unused no-link ports give opcode 2 / `N/A` BER / Rx -40 dBm (#12). Fixtures `mlxlink-cx6lx-25g-sr-*.txt` and `mstlink-4.26-cx6lx-25g-sr-ber-errors.txt` (same port, both tools) added. Look-back (`-L`) validated here too: whole-boot count = `carrier_down_count` (345) |
+| 2026-12-04 | Intel X710 (`8086:1572`), XXV710 (`8086:158b`), E810 (`8086:159b`) behind QFX5120, Junos 23.4R2 (#57) | XXV710 NVM 9.56, E810 fw 4.51 | X710 enters firmware recovery mode on LLDP PDUs ≥ ~1500 B; XXV710 (firmware LLDP agent on) clean up to 4855 B, E810 up to 4923 B. Basis for `generic.known_issue` keyed on PCI ID `8086:1572`. The check itself is covered by unit tests with mocked sysfs, `ethtool --show-priv-flags`, `lldpctl` and journal text; ⏳ not yet run on a live X710 host |
 | — | Broadcom `bnxt_en` | — | ⏳ Pending: no host with a Broadcom NIC identified |
 
 ## 14. ❓ Open questions
