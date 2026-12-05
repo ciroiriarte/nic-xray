@@ -1734,6 +1734,11 @@ known_field() {  # known_field <array name>: that field of the first generic.kno
         [[ "${REC_CHECK[i]} ${REC_TARGET[i]}" == "generic.known_issue eth2" ]] && { printf '%s' "${_F[i]}"; return; }
     done
 }
+# lldpctl only runs bounded: pass-through timeout(1) stub ("-k KILL SEC CMD...")
+# shellcheck disable=SC2329  # reached through TOOL_PATH[timeout]
+timeout_pass() { shift 3; "$@"; }
+KNOWN_SAVED_TIMEOUT="${TOOL_PATH[timeout]:-}"
+TOOL_PATH[timeout]=timeout_pass
 TOOL_PATH[lldpctl]="$LLDPCTL_STUB"
 printf 'Private flags for eth2:\nMFP                   : off\ndisable-fw-lldp       : on\nrs-fec                : on\n' > "$FIX/priv_eth2"
 
@@ -1809,6 +1814,14 @@ assert_eq "lldpctl timeout: N/A" "N/A" "$(sev_of generic.known_issue eth2)"
 assert_eq "lldpctl timeout evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == *"exposure not visible from the host: lldpctl timed out after ${LLDP_TIMEOUT}s" ]] && echo yes)"
 TOOL_PATH[timeout]="$SAVED_TIMEOUT"
 
+# No timeout(1): lldpctl is never run unbounded (a hung lldpd would stall the run)
+rm -f "$FIX/lldp_argv"
+TOOL_PATH[timeout]=""
+known_run 0x1572
+assert_eq "no timeout: N/A, lldpctl not run" "N/A no" "$(sev_of generic.known_issue eth2) $([[ -e "$FIX/lldp_argv" ]] && echo yes || echo no)"
+assert_eq "no timeout evidence" "yes" "$([[ "$(known_field REC_EVIDENCE)" == *"timeout not installed, lldpctl not run without a time limit" ]] && echo yes)"
+TOOL_PATH[timeout]="$SAVED_TIMEOUT"
+
 # Driver without the private flag (not i40e or old kernel): lldpctl decides
 rm -f "$FIX/priv_eth2"
 lldp_write eth2 8
@@ -1840,6 +1853,7 @@ printf '0x15b3\n' > "$SYSFS_PCI/0000:02:00.0/vendor"
 printf '0x101f\n' > "$SYSFS_PCI/0000:02:00.0/device"
 rm -f "$FIX/lldp_eth2" "$FIX/priv_eth2" "$FIX/lldp_argv"
 TOOL_PATH[lldpctl]=""
+TOOL_PATH[timeout]="$KNOWN_SAVED_TIMEOUT"
 reset_results
 
 # JSON header carries the window

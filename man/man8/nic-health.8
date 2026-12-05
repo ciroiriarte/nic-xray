@@ -257,8 +257,10 @@ N/A, with the advisory in the evidence: the i40e firmware LLDP agent is active
 .RB ( "ethtool \-\-show\-priv\-flags" " shows " "disable\-fw\-lldp: off" ;
 it consumes received LLDP frames, so lldpd never sees them),
 .BR lldpctl (8)
-is not installed or fails (lldpd not running), or the port has no LLDP
-neighbour. N/A does not change the exit code. Ports with other PCI IDs get no
+is not installed or fails (lldpd not running),
+.BR timeout (1)
+is not installed (lldpctl is never run without a time limit), or the port has
+no LLDP neighbour. N/A does not change the exit code. Ports with other PCI IDs get no
 row; an unreadable PCI ID gives N/A.
 The VLAN-name count is a proxy calibrated for the Junos
 .B transmit\-max\-vlan\-tlv

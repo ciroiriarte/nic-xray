@@ -353,7 +353,7 @@ TOOL_USES=(
     "NIC vendor/model names (falls back to PCI IDs)"
     "devlink health reporter checks"
     "Global addresses for generic.link.state (port in use)"
-    "Bounds deep-mode and journal queries (required for -l deep)"
+    "Bounds deep-mode, journal and lldpctl queries (required for -l deep)"
     "Link-down and firmware recovery look-back (-L/--lookback)"
     "X710 LLDP exposure (generic.known_issue, matching ports only)"
     "mlx5 deep mode (-l deep) via NVIDIA MFT (preferred)"
@@ -2868,12 +2868,14 @@ check_known_issue() {
         NOTE="firmware LLDP agent active ($FW_LLDP_PRIV_FLAG: $FW_LLDP_AGENT_ON), lldpd does not see the peer's PDUs"
     elif [[ -z "${TOOL_PATH[lldpctl]:-}" ]]; then
         NOTE="lldpctl not installed"
+    elif [[ -z "${TOOL_PATH[timeout]:-}" ]]; then
+        # A hung lldpd would stall the whole run: never query lldpctl without a bound
+        NOTE="timeout not installed, lldpctl not run without a time limit"
     else
-        [[ -n "${TOOL_PATH[timeout]:-}" ]] && CMD=("${TOOL_PATH[timeout]}" -k "$JOURNAL_KILL_AFTER" "$LLDP_TIMEOUT")
-        CMD+=("${TOOL_PATH[lldpctl]}" "$IFACE")
+        CMD=("${TOOL_PATH[timeout]}" -k "$JOURNAL_KILL_AFTER" "$LLDP_TIMEOUT" "${TOOL_PATH[lldpctl]}" "$IFACE")
         OUT=$(LC_ALL=C "${CMD[@]}" 2>/dev/null) || RC=$?
         count_lldp_vlan_names "$OUT"
-        if [[ -n "${TOOL_PATH[timeout]:-}" ]] && (( RC == DEEP_TIMEOUT_RC || RC == DEEP_KILLED_RC )); then
+        if (( RC == DEEP_TIMEOUT_RC || RC == DEEP_KILLED_RC )); then
             NOTE="lldpctl timed out after ${LLDP_TIMEOUT}s"
         elif (( RC != 0 )); then
             NOTE="lldpctl exit $RC (lldpd not running?)"
