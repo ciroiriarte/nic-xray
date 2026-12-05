@@ -166,8 +166,8 @@ vendor/device hex IDs from sysfs if
 .B lspci
 is not installed.
 .IP
-In table output, consecutive rows sharing the same NUMA node and PCI slot
-suppress repeated values for visual grouping.
+In table output, rows are sorted by NUMA node, PCI slot and interface, and
+every row repeats its NUMA node, slot, vendor and model.
 .IP
 Rows are automatically sorted by NUMA node, then PCI slot, then interface
 name. When combined with
