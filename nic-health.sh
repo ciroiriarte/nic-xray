@@ -53,6 +53,9 @@
 #                 more than the Junos default of 5 VLAN names are WARN (firmware recovery mode on
 #                 LLDP PDUs >= ~1500 B, #57); lldpctl is an optional tool. The look-back also finds
 #                 i40e/ice "Firmware recovery mode detected" messages (generic.fw.recovery, CRIT)
+#   - 2026-12-05: generic.known_issue asks lldpctl even when the i40e firmware LLDP agent is
+#                 active: lldpd still sees the peer on X710 NVM 9.56 (#60). The agent is named in
+#                 the evidence, and as the likely cause when there is no neighbour (N/A)
 #
 # Version: 2.16.0
 
@@ -157,8 +160,9 @@ LLDP_VLAN_RE='VLAN:[[:space:]]+([0-9]+),[[:space:]]+pvid:[[:space:]]+(yes|no)([[
 LLDP_NEIGHBOUR_RE='^Interface:'
 # lldpctl time limit (s, via timeout when installed; SIGKILL after JOURNAL_KILL_AFTER)
 LLDP_TIMEOUT=10
-# i40e private flag: "off" means the firmware LLDP agent is active and consumes received LLDP
-# frames, so lldpd never sees the peer and the exposure cannot be observed from the host
+# i40e private flag: "off" means the firmware LLDP agent is active. It may consume received LLDP
+# (lldpd then sees no neighbour), but on X710 NVM 9.56 lldpd still sees the peer (#60), so the flag
+# only explains a missing neighbour and never replaces the lldpctl query
 FW_LLDP_PRIV_FLAG="disable-fw-lldp"
 FW_LLDP_AGENT_ON="off"
 # Its line in 'ethtool --show-priv-flags IFACE': "disable-fw-lldp       : off"
@@ -540,7 +544,9 @@ usage() {
     echo -e " generic.known_issue    Port with a known PCI advisory (Intel X710, 8086:1572: firmware recovery"
     echo -e "                        mode on large LLDP PDUs): the LLDP peer advertises more than the Junos"
     echo -e "                        default of $JUNOS_DEFAULT_MAX_VLAN_NAMES VLAN names (WARN), at most $JUNOS_DEFAULT_MAX_VLAN_NAMES (OK); peer not visible:"
-    echo -e "                        no lldpctl, no neighbour, or firmware LLDP agent on (N/A). Other PCI IDs: no row"
+    echo -e "                        no lldpctl or timeout, lldpctl failure, or no neighbour (N/A; with no"
+    echo -e "                        neighbour, an active i40e firmware LLDP agent is named as the likely"
+    echo -e "                        cause). Other PCI IDs: no row"
     echo -e " mlx5.*                 ConnectX (mlx5_core) ethtool -S counters: RX starvation, NIC discards,"
     echo -e "                        PHY symbol errors / pre-FEC BER, frame errors, PCIe path, datapath faults,"
     echo -e "                        congestion, pause storms, module faults, PHY link-down events."
@@ -2835,13 +2841,15 @@ count_lldp_vlan_names() {
 
 # generic.known_issue: a port whose PCI ID has a known advisory (KNOWN_ISSUE_PCI_IDS). The exposure
 # is judged from the peer's LLDP VLAN-name count: above the Junos default WARN, at or below it OK.
-# When the host cannot see the peer's PDUs (firmware LLDP agent active, no lldpctl, no neighbour)
+# lldpctl is always asked: an active i40e firmware LLDP agent does not stop lldpd from seeing the
+# peer on X710 NVM 9.56 (#60), so the agent is only named as the likely cause of a missing neighbour.
+# When the host cannot see the peer's PDUs (no lldpctl or timeout, lldpctl failure, no neighbour)
 # the advisory is N/A, never UNKNOWN: its source is outside the host, so the exit code is unchanged
 check_known_issue() {
     local IDX="$1"
     local IFACE="${PORT_IFACE[IDX]}" BDF="${PORT_BDF[IDX]}" CHECK="generic.known_issue"
     local THRESH=">$JUNOS_DEFAULT_MAX_VLAN_NAMES VLAN names WARN"
-    local VENDOR DEVICE ID i K="" OUT RC=0 FLAG ADVISORY HINT REF NOTE METRICS=""
+    local VENDOR DEVICE ID i K="" OUT RC=0 ADVISORY HINT REF NOTE="" AGENT="" NO_PEER=false METRICS=""
     local -a CMD=()
 
     if ! VENDOR=$(read_attr "$SYSFS_PCI/$BDF/vendor") || ! DEVICE=$(read_attr "$SYSFS_PCI/$BDF/device"); then
@@ -2861,12 +2869,13 @@ check_known_issue() {
     REF="${KNOWN_ISSUE_REFS[K]}"
     metric_str pci_id "$ID"
 
-    # Firmware LLDP agent (i40e private flag): received LLDP frames never reach lldpd
+    # Firmware LLDP agent (i40e private flag): context only, lldpctl decides whether the peer is visible
     if OUT=$(LC_ALL=C ethtool --show-priv-flags "$IFACE" 2>/dev/null) \
         && [[ "$OUT" =~ $FW_LLDP_FLAG_RE ]] \
         && [[ "${BASH_REMATCH[2]}" == "$FW_LLDP_AGENT_ON" ]]; then
-        NOTE="firmware LLDP agent active ($FW_LLDP_PRIV_FLAG: $FW_LLDP_AGENT_ON), lldpd does not see the peer's PDUs"
-    elif [[ -z "${TOOL_PATH[lldpctl]:-}" ]]; then
+        AGENT="firmware LLDP agent active, $FW_LLDP_PRIV_FLAG: $FW_LLDP_AGENT_ON"
+    fi
+    if [[ -z "${TOOL_PATH[lldpctl]:-}" ]]; then
         NOTE="lldpctl not installed"
     elif [[ -z "${TOOL_PATH[timeout]:-}" ]]; then
         # A hung lldpd would stall the whole run: never query lldpctl without a bound
@@ -2881,9 +2890,12 @@ check_known_issue() {
             NOTE="lldpctl exit $RC (lldpd not running?)"
         elif (( LLDP_NEIGHBOURS == 0 )); then
             NOTE="no LLDP neighbour on $IFACE"
+            NO_PEER=true
         fi
     fi
     if [[ -n "$NOTE" ]]; then
+        # Only the agent can explain a missing neighbour; a tool problem stays the reported cause
+        $NO_PEER && [[ -n "$AGENT" ]] && NOTE+="; $AGENT, which may consume the peer's PDUs"
         add_record "port" "$IFACE" "$CHECK" "-" "" "$THRESH" "$SEV_NA" "$ADVISORY; exposure not visible from the host: $NOTE" \
             "Check the switch port: $HINT" "$REF" "$METRICS"
         return
@@ -2893,10 +2905,10 @@ check_known_issue() {
     metric_int vlan_names_limit "$JUNOS_DEFAULT_MAX_VLAN_NAMES"
     if (( LLDP_VLAN_NAMES > JUNOS_DEFAULT_MAX_VLAN_NAMES )); then
         add_record "port" "$IFACE" "$CHECK" "$LLDP_VLAN_NAMES" "VLAN names" "$THRESH" "$SEV_WARN" \
-            "peer advertises $LLDP_VLAN_NAMES VLAN names (lldpctl); $ADVISORY" "$HINT" "$REF" "$METRICS"
+            "peer advertises $LLDP_VLAN_NAMES VLAN names (lldpctl${AGENT:+; $AGENT}); $ADVISORY" "$HINT" "$REF" "$METRICS"
     else
         add_record "port" "$IFACE" "$CHECK" "$LLDP_VLAN_NAMES" "VLAN names" "$THRESH" "$SEV_OK" \
-            "peer advertises $LLDP_VLAN_NAMES VLAN names (lldpctl), at or below the Junos default of $JUNOS_DEFAULT_MAX_VLAN_NAMES; $ADVISORY" "" "$REF" "$METRICS"
+            "peer advertises $LLDP_VLAN_NAMES VLAN names (lldpctl${AGENT:+; $AGENT}), at or below the Junos default of $JUNOS_DEFAULT_MAX_VLAN_NAMES; $ADVISORY" "" "$REF" "$METRICS"
     fi
 }
 
