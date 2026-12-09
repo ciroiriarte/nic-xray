@@ -610,7 +610,18 @@ an empty list for none); without it, the checks whose facts the
 .B when
 condition reads
 .RB ( active
-counts as symbol errors, flaps and link look-back). Discard ports that were
+counts as symbol errors, flaps and link look-back). On an ASIC, the
+.B severity
+and
+.B checks
+facts include the findings of its PCI functions (target a full BDF, such as
+devlink health
+.I pci/BDF
+reporters or
+.B generic.fw.recovery
+on a function without a network interface), and a rule there whose
+.B explains
+names their check covers them. Discard ports that were
 pinned to an ASIC as the host's only one below capability are said to be
 assumed. Templates fill
 .BI { fact }
