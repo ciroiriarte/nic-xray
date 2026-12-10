@@ -1753,15 +1753,32 @@ journal_stub 0
 lookback_run
 assert_eq "collect_lookback fills fw recovery" "$LOOKBACK_OK 2" "$LOOKBACK_STATE ${LOOKBACK_FW_RECOVERY[eth0]}"
 assert_eq "collect_lookback fills other functions" "2 ice" "${LOOKBACK_FW_RECOVERY_BDF[0000:98:00.0]} ${LOOKBACK_FW_RECOVERY_DRV[0000:98:00.0]}"
-# Discovery found no NIC (the only one is in recovery mode, no netdev): the journal is still read
-LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()
-reset_results; check_no_nic
+# Discovery found no NIC (the only one is in recovery mode, no netdev): the journal is still read,
+# and a failed read says so, as with NICs found
+SAVED_PORTS=$(declare -p PORT_IFACE); PORT_IFACE=()
+no_nic_run() { LOOKBACK_STATE=""; LOOKBACK_ERR=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=(); reset_results; check_no_nic; }
+no_nic_rows() { printf '%s\n' "${REC_CHECK[@]}" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'; }  # checks present
+no_nic_run
 assert_eq "no NIC: discovery UNKNOWN kept" "UNKNOWN" "$(sev_of discovery.pci "$HOSTNAME")"
 assert_eq "no NIC: fw recovery CRIT for the function" "CRIT" "$(sev_of generic.fw.recovery 0000:98:00.0)"
-SAVED_LOOKBACK="$LOOKBACK"; LOOKBACK=0; LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY_BDF=()
-reset_results; check_no_nic
-assert_eq "no NIC, -L 0: no fw recovery row" "MISSING" "$(sev_of generic.fw.recovery 0000:98:00.0)"
+assert_eq "no NIC: only discovery and recovery rows" "discovery.pci generic.fw.recovery" "$(no_nic_rows)"
+journal_stub 1 "Failed to open journal: Permission denied"
+no_nic_run
+assert_eq "no NIC, journal fails: UNKNOWN look-back row" "UNKNOWN" "$(sev_of generic.link.lookback "$HOSTNAME")"
+assert_eq "no NIC, journal fails: rows" "discovery.pci generic.link.lookback" "$(no_nic_rows)"
+journal_stub 1 "No journal files were found."
+no_nic_run
+assert_eq "no NIC, no kernel journal: N/A look-back row" "N/A" "$(sev_of generic.link.lookback "$HOSTNAME")"
+TOOL_PATH[journalctl]=""
+no_nic_run
+assert_eq "no NIC, no journalctl: N/A look-back row" "N/A journalctl not found" \
+    "$(sev_of generic.link.lookback "$HOSTNAME") $(for i in "${!REC_CHECK[@]}"; do [[ "${REC_CHECK[i]}" == generic.link.lookback ]] && printf '%s' "${REC_EVIDENCE[i]}"; done)"
+TOOL_PATH[journalctl]="$JOURNAL_STUB"; journal_stub 0
+SAVED_LOOKBACK="$LOOKBACK"; LOOKBACK=0
+no_nic_run
+assert_eq "no NIC, -L 0: discovery row only" "discovery.pci" "$(no_nic_rows)"
 LOOKBACK="$SAVED_LOOKBACK"
+eval "$SAVED_PORTS"
 TOOL_PATH[journalctl]=""
 rm -rf "$SYSFS_PCI/0000:98:00.0" "$SYSFS_PCI/0000:97:00.0"
 LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=(); LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()

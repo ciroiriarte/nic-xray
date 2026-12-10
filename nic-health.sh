@@ -2752,13 +2752,13 @@ check_fw_recovery_functions() {
 }
 
 # discovery.pci when no NIC was found. A function in firmware recovery mode may be the very reason
-# (no netdev), so the journal is still read for generic.fw.recovery on functions without one
+# (no netdev), so the journal is still read: check_lookback, with no port, reports generic.fw.recovery
+# for functions without one, or the host record when the journal could not be read
 check_no_nic() {
     add_record "host" "$HOSTNAME" "discovery.pci" "0" "NICs" ">=1" "$SEV_UNKNOWN" \
         "no physical PCI network interface found" "Nothing to evaluate; check -i/--interface or that NIC drivers are loaded" "$DESIGN_REF §4.3"
     collect_lookback
-    [[ "$LOOKBACK_STATE" == "$LOOKBACK_OK" ]] && check_fw_recovery_functions
-    return 0
+    check_lookback
 }
 
 # Look-back for every port, or one host record when the journal could not be read
