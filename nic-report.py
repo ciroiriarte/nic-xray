@@ -3018,7 +3018,13 @@ def status_line(result):
     worst = next((k for k in ("CRIT", "WARN", "UNKNOWN") if any(st["status"] == k for st in summ)), "OK")
     hosts = sum(st["hosts"] for st in summ)
     counts = {k: sum(st["by_verdict"][k] for st in summ) for k in ("CRIT", "WARN", "UNKNOWN")}
-    parts = [f"{n:,} of {hosts:,} hosts {k}" for k, n in counts.items() if n] or [f"all {hosts:,} hosts clean"]
+    collected, clean = sum(st["collected"] for st in summ), sum(st["clean"] for st in summ)
+    parts = [f"{n:,} of {hosts:,} hosts {k}" for k, n in counts.items() if n]
+    if not parts:                          # never claim "all clean" for hosts that were not collected
+        parts = [f"all {hosts:,} hosts clean" if collected == hosts else
+                 f"{clean:,} of {hosts:,} hosts clean" if collected else f"none of {hosts:,} hosts collected"]
+    if 0 < collected < hosts:
+        parts.append(f"{hosts - collected:,} not collected")
     pr = collections.Counter(r["priority"] for r in dg["recommendations"])
     acts = ", ".join(f"{pr[p]:,} P{p}" for p in PRIORITIES if pr[p])
     if not dg["catalogs"]:

@@ -166,6 +166,18 @@ class Fixture(unittest.TestCase):
 
 
 class TestExtractors(unittest.TestCase):
+
+    def test_status_line_never_claims_uncollected_hosts_clean(self):
+        def line(*sites):
+            summ = [{"hosts": h, "collected": c, "clean": k, "status": "OK",
+                     "by_verdict": {"CRIT": 0, "WARN": 0, "UNKNOWN": 0, "OK": k}} for h, c, k in sites]
+            return nr.status_line({"diagnosis": {"summary": summ, "recommendations": [], "catalogs": ["x"]}})
+        self.assertIn("· all 3 hosts clean ·", line((3, 3, 3)))
+        partial = line((3, 1, 1))                  # 1 collected and clean, 2 failed collection
+        self.assertIn("· 1 of 3 hosts clean, 2 not collected ·", partial)
+        self.assertNotIn("all", partial)
+        self.assertIn("· none of 3 hosts collected ·", line((3, 0, 0)))
+        self.assertIn("· 3 of 5 hosts clean, 2 not collected ·", line((2, 2, 2), (3, 1, 1)))
     def test_rx_single_lane(self):
         self.assertEqual(nr.extract_rx_dbm(EV_MODULE_25G),
                          {"dbm": -8.827, "lanes": None, "low": -11.308, "high": 3.398, "judged": True})

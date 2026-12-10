@@ -6,7 +6,7 @@
 
 ## 1. Executive summary
 
-**Status:** 🔴 **CRIT** · 1 of 6 hosts CRIT, 2 of 6 hosts WARN · actions: 1 P1, 1 P2
+**Status:** 🔴 **CRIT** · 1 of 6 hosts CRIT, 2 of 6 hosts WARN, 1 not collected · actions: 1 P1, 1 P2
 
 | Site | Hosts | Clean (of collected) | Hosts CRIT / WARN / UNKNOWN | Status | Actions P1 / P2 / P3 / P4 |
 |---|---:|---|---|---|---|
