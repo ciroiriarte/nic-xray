@@ -60,9 +60,9 @@
 #                 has no network interface (ice in recovery mode registers none, or the function
 #                 is gone): one CRIT row per BDF, ASIC scope, so the event is never left unreported
 #
-# Version: 2.16.0
+# Version: 2.17.0
 
-SCRIPT_VERSION="2.16.0"
+SCRIPT_VERSION="2.17.0"
 SCRIPT_NAME="nic-health.sh"
 JSON_SCHEMA_VERSION=2
 DESIGN_REF="docs/design/nic-health.md"

@@ -4,7 +4,7 @@ Usage: nic-xray.sh [-l|--lacp] [-t|--vlan] [-b|--bmac] [-o|--optics] [-p|--physi
        [-m[SEC]|--metrics[=SEC]] [-w[SEC]|--watch[=SEC]] [-O|--output FORMAT]
        [-D|--diagram-out FILE] [-v|--version] [-h|--help]
 
-Version: 2.16.0
+Version: 2.17.0
 
 Description:
  Lists physical network interfaces with detailed information including:

@@ -62,7 +62,7 @@
 #                 the contents and status on the cover, fewer page breaks, greyscale-safe badges and the
 #                 classification in the header; optional light PDF cover; --help examples
 #
-# Version: 2.16.0
+# Version: 2.17.0
 """nic-report.py: single- and multi-site reports from nic-sweep sweeps and legacy nic-health CSV."""
 
 import argparse
@@ -86,7 +86,7 @@ import stat
 import statistics
 import sys
 
-SCRIPT_VERSION = "2.16.0"
+SCRIPT_VERSION = "2.17.0"
 SCRIPT_NAME = "nic-report.py"
 REPORT_SCHEMA_VERSION = 1
 SWEEP_SCHEMA_MAJOR = 1          # newest sweep.json major version this tool understands

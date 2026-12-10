@@ -81,9 +81,9 @@
 #                           colorize_nonzero() helpers
 #                         - Delta clamping via nameref loop
 #
-# Version: 2.16.0
+# Version: 2.17.0
 
-SCRIPT_VERSION="2.16.0"
+SCRIPT_VERSION="2.17.0"
 SCRIPT_NAME="nic-xray.sh"
 SCRIPT_YEAR="2026"
 
