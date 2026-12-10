@@ -325,6 +325,7 @@ Matches on the same target are merged, so one port gives one recommendation that
 - **Facts that moved or narrowed:** `role_vlan_drift` is a port fact (with `role_vlans`, the role majority for that port), judged only among hosts with a role: without `-r` one port name spans roles whose VLANs differ by design, and a live sweep with no roles turned that into six false P3s; `role_share(check)` exists as `role_share_pcie`, the only check the starter catalog needs it for; `sites_with` counts sites per role across the A5 issue families (the port position may differ, as in A5); `LAG-SPLIT` names the members' switch ports as `{peers}` at bond scope. A port is `idle` only when nic-health says it is not in use **and** the window measured no traffic; with traffic unknown it is not lowered. Traffic is more than `CONTROL_TRAFFIC_BPS` (100 B/s) in either direction over the window: on the live fleet, ports not in use saw 6–23 B/s of control frames (LLDP and the like) and ports in use at least 328 B/s, so any byte growth would have kept every port from being idle. A host without a `nodes/<host>.xray.json` simply has no nic-xray facts; only a malformed or oversized one is a caveat.
 - **LLDP from earlier sweeps:** a port with no LLDP neighbour in the reported sweep (typically its link was down at collection) takes the newest one the same host saw on that interface in an earlier sweep of the site, within `-L`/`--lldp-lookback` days (default 30, at most 50 sweeps read) and never after the reported sweep. The fact `peer_from_sweep` names that sweep; the recommendation shows it next to the peer and coverage lists the ports. Such a neighbour only names the peer for the work order: bond redundancy, LAG and VLAN facts use the reported sweep alone, so no diagnosis rests on stale cabling data.
 - **Section order:** the executive summary is section 1 and the recommended actions section 7 (after the patterns), followed by suppressed known issues.
+- **Reading path (#68, #69):** §1 opens with one status line, then the three most urgent recommendations, each with its action and the first sentence of its diagnosis. §4 lists hosts by their worst finding, worst first within a host, with a count line per host; a finding on a PCI function names its card, its value carries its unit, and a covered finding names its recommendation (`→ R1`). In HTML and PDF those references link to section 7. A card's recommendation lists the function findings it covers. §7.1 is shown only when something is unexplained. Report prose says **card (ASIC)** for `dddd:bb:dd`, **function** for a full BDF and **port** for a netdev; JSON keys and the `asic` scope are unchanged. The Markdown carries no links or raw HTML, so host-written text can never form one; the HTML links only report-built references.
 
 #### 6.3.3 Report narrative
 
@@ -336,7 +337,7 @@ The executive summary and the recommendations are built from **templates filled 
 |---|---|
 | `md` (default) | Report as Markdown: what an operator reads in a terminal or commits next to the data |
 | `html` | One self-contained file: inline CSS, no external fonts, scripts or images (reports contain host and switch names). Light and dark theme, readable on a phone, severity badges |
-| `pdf` | WeasyPrint over the same HTML plus a print stylesheet: cover page, contents with page numbers (`target-counter`), running header with the section (`string-set`), "Page N of M" footer, a page break before each section, **landscape named pages only for wide tables**. Fonts: name real installed families first and **do not name the emoji font explicitly**. Fontconfig then picks it for digits, which happened in the prototype; emoji still render through fallback |
+| `pdf` | WeasyPrint over the same HTML plus a print stylesheet: cover page, contents with page numbers (`target-counter`), running header with the section (`string-set`), "Page N of M" footer with the prepared date and version, the status line and the contents on the cover, a page break only before the recommended actions and the sections after them (others flow; tables of up to 15 rows never split; #71), the classification in bold in the running header and footer, severity badges and recommendation markers with distinct borders for greyscale print, **landscape named pages only for wide tables**. Fonts: name real installed families first and **do not name the emoji font explicitly**. Fontconfig then picks it for digits, which happened in the prototype; emoji still render through fallback |
 | `json` | The computed analyses (A1–A8), facts and rule matches, for automation, tests and the AI brief (§6.7) |
 
 - `--title`, `--classification` (footer label, e.g. "confidential site data") and `--output FILE`.
@@ -468,7 +469,8 @@ mytheme/
               "link_dark": "#7FB3E8", "header_bg": "#DDE3EA", "header_fg": "#0B1F44" },
   "fonts":  { "heading": ["Brand Sans Light"], "body": ["Brand Sans"] },
   "logos":  { "cover": "logo-dark.png", "header": "logo-light.png" },
-  "labels": { "header_title": "NIC Health", "classification": "Internal" }
+  "labels": { "header_title": "NIC Health", "classification": "Internal" },
+  "cover":  "light"
 }
 ```
 

@@ -725,7 +725,7 @@
     "catalogs": [
       {
         "file": "nic-report-rules.json",
-        "catalog_version": "2026.10.4",
+        "catalog_version": "2026.12.1",
         "rules": 19,
         "overrides": []
       }
@@ -810,7 +810,7 @@
             "file": "nic-report-rules.json"
           }
         ],
-        "diagnosis": "Attenuated optical path: Rx -8.6 dBm is 7.86 dB below the median of this module type in the baseline, and the link is failing now (3 link-down messages in the look-back window, 1 carrier changes since driver load, 943 symbol errors in the window).",
+        "diagnosis": "Attenuated optical path: Rx -8.6 dBm is 7.86 dB below the median of this module type in the baseline, and the link is failing now (link-down messages in the look-back window: 3; carrier changes since driver load: 1; symbol errors in the window: 943).",
         "action": "Clean or inspect both fibre ends, then replace the optic and the cable leg to acme-s1-leaf-01.example.net et-0/0/2:0; check the switch side's Tx and DOM for that lane.",
         "modifiers": [],
         "targets": [
@@ -948,7 +948,7 @@
         "score": 2.0,
         "base_priority": 3,
         "adjustments": [
-          "raised 1 level(s) by PCIE-DISCARDS"
+          "raised 1 level by PCIE-DISCARDS"
         ],
         "activity": "none",
         "service_impact": false,

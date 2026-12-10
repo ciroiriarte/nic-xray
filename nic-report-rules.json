@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026.10.4",
+  "catalog_version": "2026.12.1",
   "description": "Starter diagnosis catalog of nic-report.py (docs/design/nic-sweep.md §6.3.1). Generic and public: site rules go in a separate file layered on with --rules.",
   "rules": [
     {
@@ -9,7 +9,7 @@
       "when": { "all": [
         { "fact": "rx_low", "op": "eq", "value": true },
         { "fact": "active", "op": "eq", "value": 2 } ] },
-      "diagnosis": "Attenuated optical path: Rx {rx_dbm} dBm is {rx_below_db} dB below the median of {rx_delta_basis}, and the link is failing now ({link_down_recent|no count of} link-down messages in the look-back window, {carrier_changes|unknown} carrier changes since driver load, {phy_err_window|an unknown number of} symbol errors in the window).",
+      "diagnosis": "Attenuated optical path: Rx {rx_dbm} dBm is {rx_below_db} dB below the median of {rx_delta_basis}, and the link is failing now (link-down messages in the look-back window: {link_down_recent|unknown}; carrier changes since driver load: {carrier_changes|unknown}; symbol errors in the window: {phy_err_window|unknown}).",
       "action": "Clean or inspect both fibre ends, then replace the optic and the cable leg to {peer|the switch port (no LLDP neighbour at collection)}; check the switch side's Tx and DOM for that lane.",
       "priority": 1,
       "explains": ["mlx5.deep.module", "mlx5.deep.rx_peers", "mlx5.phy.errors", "mlx5.frame.errors", "mlx5.deep.ber", "generic.link.flaps",
@@ -23,7 +23,7 @@
         { "fact": "rx_low", "op": "eq", "value": true },
         { "fact": "phy_err_total", "op": "gt", "value": 0 },
         { "fact": "active", "op": "lt", "value": 2 } ] },
-      "diagnosis": "Latent attenuation: Rx {rx_dbm} dBm is {rx_below_db} dB below the median of {rx_delta_basis}, with {phy_err_total} symbol errors since boot and {phy_err_window|an unknown number of} new ones in the window: the same fault between bursts.",
+      "diagnosis": "Latent attenuation: Rx {rx_dbm} dBm is {rx_below_db} dB below the median of {rx_delta_basis}, with symbol errors that come in bursts (since boot: {phy_err_total}; new in the window: {phy_err_window|unknown}): the same fault between bursts.",
       "action": "Same remediation as an active attenuated path, before the next burst: clean or inspect both fibre ends, then replace the optic and the cable leg to {peer|the switch port (no LLDP neighbour at collection)}.",
       "priority": 2,
       "explains": ["mlx5.deep.module", "mlx5.deep.rx_peers", "mlx5.phy.errors", "mlx5.frame.errors", "mlx5.deep.ber"],
@@ -51,7 +51,7 @@
       "when": { "all": [
         { "fact": "rx_low", "op": "eq", "value": false },
         { "fact": "phy_err_growing", "op": "eq", "value": true } ] },
-      "diagnosis": "Marginal transceiver or breakout lane: errors keep growing ({phy_err_window} symbol errors in the window, {phy_err_total} since boot) while Rx {rx_dbm} dBm is normal for its type, so not attenuation.",
+      "diagnosis": "Marginal transceiver or breakout lane: errors keep growing (symbol errors in the window: {phy_err_window}; since boot: {phy_err_total}) while Rx {rx_dbm} dBm is normal for its type, so not attenuation.",
       "action": "Replace the optic or that breakout lane; check the peer port {peer|(no LLDP neighbour at collection)} and its sibling lanes.",
       "priority": 1,
       "explains": ["mlx5.phy.errors", "mlx5.frame.errors", "mlx5.deep.ber"],
@@ -75,7 +75,7 @@
       "when": { "all": [
         { "fact": "link", "op": "eq", "value": false },
         { "fact": "bond", "op": "exists", "value": true } ] },
-      "diagnosis": "Bond member without link: {bond} runs without this port's redundancy ({bond_link_failures|an unknown number of} bond link failures since boot, {link_down_recent|no count of} link-down messages in the look-back window).",
+      "diagnosis": "Bond member without link: {bond} runs without this port's redundancy (bond link failures since boot: {bond_link_failures|unknown}; link-down messages in the look-back window: {link_down_recent|unknown}).",
       "action": "Restore the link to {peer|the switch port (no LLDP while it is down: see the cabling records)}: check the optic and fibre, then the switch port's state and log.",
       "priority": 1,
       "explains": ["generic.link.state", "generic.link.lookback", "generic.link.flaps", "mlx5.link.phy_down", "mlx5.frame.errors",
