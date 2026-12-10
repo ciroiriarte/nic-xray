@@ -1757,18 +1757,39 @@ assert_eq "collect_lookback fills other functions" "2 ice" "${LOOKBACK_FW_RECOVE
 # and a failed read says so, as with NICs found
 SAVED_PORT_DECL=$(declare -p PORT_IFACE); PORT_IFACE=()
 no_nic_run() { LOOKBACK_STATE=""; LOOKBACK_ERR=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=(); reset_results; check_no_nic; }
-no_nic_rows() { printf '%s\n' "${REC_CHECK[@]}" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'; }  # checks present
+no_nic_rows() {  # every row, in order, as check:target (the host as HOST): a duplicate row shows
+    local i
+    for i in "${!REC_CHECK[@]}"; do
+        printf '%s:%s ' "${REC_CHECK[i]}" "${REC_TARGET[i]/#$HOSTNAME/HOST}"
+    done | sed 's/ $//'
+}
 no_nic_run
 assert_eq "no NIC: discovery UNKNOWN kept" "UNKNOWN" "$(sev_of discovery.pci "$HOSTNAME")"
 assert_eq "no NIC: fw recovery CRIT for the function" "CRIT" "$(sev_of generic.fw.recovery 0000:98:00.0)"
-assert_eq "no NIC: only discovery and recovery rows" "discovery.pci generic.fw.recovery" "$(no_nic_rows)"
+assert_eq "no NIC: discovery, then one recovery row per function" \
+    "discovery.pci:HOST $(printf 'generic.fw.recovery:0000:%s ' 01:00.0 03:00.0 92:00.0 94:00.0 96:00.0 98:00.0 99:00.0 | sed 's/ $//')" \
+    "$(no_nic_rows)"
 journal_stub 1 "Failed to open journal: Permission denied"
 no_nic_run
 assert_eq "no NIC, journal fails: UNKNOWN look-back row" "UNKNOWN" "$(sev_of generic.link.lookback "$HOSTNAME")"
-assert_eq "no NIC, journal fails: rows" "discovery.pci generic.link.lookback" "$(no_nic_rows)"
+assert_eq "no NIC, journal fails: rows" "discovery.pci:HOST generic.link.lookback:HOST" "$(no_nic_rows)"
 journal_stub 1 "No journal files were found."
 no_nic_run
 assert_eq "no NIC, no kernel journal: N/A look-back row" "N/A" "$(sev_of generic.link.lookback "$HOSTNAME")"
+assert_eq "no NIC, no kernel journal: rows" "discovery.pci:HOST generic.link.lookback:HOST" "$(no_nic_rows)"
+# A hung journalctl, bounded by real timeout(1): UNKNOWN with the timeout as evidence
+if [[ -n "$REAL_TIMEOUT" ]]; then
+    SAVED_NN_TIMEOUT="${TOOL_PATH[timeout]:-}" SAVED_JT=$JOURNAL_TIMEOUT SAVED_JK=$JOURNAL_KILL_AFTER
+    TOOL_PATH[timeout]="$REAL_TIMEOUT"; JOURNAL_TIMEOUT=1 JOURNAL_KILL_AFTER=1
+    printf '#!/bin/bash\nexec sleep 30\n' > "$JOURNAL_STUB"
+    no_nic_run
+    assert_eq "no NIC, journal timeout: UNKNOWN look-back row" "UNKNOWN journalctl timed out after 1s" \
+        "$(sev_of generic.link.lookback "$HOSTNAME") $(for i in "${!REC_CHECK[@]}"; do [[ "${REC_CHECK[i]}" == generic.link.lookback ]] && printf '%s' "${REC_EVIDENCE[i]}"; done)"
+    assert_eq "no NIC, journal timeout: rows" "discovery.pci:HOST generic.link.lookback:HOST" "$(no_nic_rows)"
+    TOOL_PATH[timeout]="$SAVED_NN_TIMEOUT"; JOURNAL_TIMEOUT=$SAVED_JT JOURNAL_KILL_AFTER=$SAVED_JK
+else
+    echo "⏭️  SKIP no-NIC journal timeout test: timeout(1) not found"
+fi
 TOOL_PATH[journalctl]=""
 no_nic_run
 assert_eq "no NIC, no journalctl: N/A look-back row" "N/A journalctl not found" \
@@ -1776,7 +1797,7 @@ assert_eq "no NIC, no journalctl: N/A look-back row" "N/A journalctl not found" 
 TOOL_PATH[journalctl]="$JOURNAL_STUB"; journal_stub 0
 SAVED_LOOKBACK="$LOOKBACK"; LOOKBACK=0
 no_nic_run
-assert_eq "no NIC, -L 0: discovery row only" "discovery.pci" "$(no_nic_rows)"
+assert_eq "no NIC, -L 0: discovery row only" "discovery.pci:HOST" "$(no_nic_rows)"
 LOOKBACK="$SAVED_LOOKBACK"
 eval "$SAVED_PORT_DECL"
 TOOL_PATH[journalctl]=""
