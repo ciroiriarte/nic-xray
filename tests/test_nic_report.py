@@ -3120,6 +3120,83 @@ class TestUnexplained(Phase7Base):
         self.assertEqual(dg["matches"], [])
 
 
+class TestFunctionFindingsOnAsic(Phase7Base):
+    """#66: an ASIC-scope record on one PCI function (full BDF) counts toward its ASIC's facts and coverage."""
+    HOST = "acme-s1-stop1d-01"
+    ASIC = ("SITE1", "acme-s1-stop1d-01", "0000:01:00")
+    FW = rec("CRIT", "asic", "0000:01:00.1", "generic.fw.recovery", "2",
+             "2 '0000:01:00.1: Firmware recovery mode detected' message(s) from ice in the kernel journal")
+    DEVLINK = rec("WARN", "asic", "0000:01:00.0", "generic.devlink.health.fw_fatal", "1", "pci/0000:01:00.0 fw_fatal")
+
+    def test_fw_recovery_on_a_function_counts_for_its_asic(self):
+        self.one_host(extra=[self.FW])
+        f = self.facts("asic")[self.ASIC]
+        self.assertEqual((f["severity"], f["checks"]), ("CRIT", ["generic.fw.recovery"]))
+        self.assertNotIn("_functions", f)                 # internal, never shown as a fact
+
+    def test_devlink_function_record_counts_for_its_asic(self):
+        self.one_host(extra=[self.DEVLINK])
+        f = self.facts("asic")[self.ASIC]
+        self.assertEqual((f["severity"], f["checks"]), ("WARN", ["generic.devlink.health.fw_fatal"]))
+
+    def test_worst_severity_and_checks_merge(self):
+        temp = rec("WARN", "asic", "0000:01:00", "generic.temperature", "99", "asic 99C")
+        self.one_host(extra=[self.FW, self.DEVLINK, temp])
+        f = self.facts("asic")[self.ASIC]
+        self.assertEqual((f["severity"], f["checks"]),
+                         ("CRIT", ["generic.devlink.health.fw_fatal", "generic.fw.recovery", "generic.temperature"]))
+
+    def test_other_targets_unchanged(self):
+        port_bdf = rec("WARN", "port", "0000:01:00.1", "generic.link.lookback", "3")   # a port is never folded
+        self.one_host(extra=[port_bdf])
+        self.assertNotIn("checks", self.facts("asic")[self.ASIC])
+        temp = rec("WARN", "asic", "0000:01:00", "generic.temperature", "99", "asic 99C")
+        self.one_host(extra=[temp])
+        self.assertEqual(self.facts("asic")[self.ASIC]["checks"], ["generic.temperature"])
+
+    def test_function_without_asic_row_keeps_its_target(self):
+        other = rec("CRIT", "asic", "0000:99:00.0", "generic.fw.recovery", "1")
+        self.one_host(extra=[other])
+        facts = self.facts("asic")
+        self.assertNotIn(("SITE1", self.HOST, "0000:99:00"), facts)
+        self.assertNotIn("checks", facts[self.ASIC])
+        self.assertIn({"site": "SITE1", "host": self.HOST, "target": "0000:99:00.0",
+                       "check_id": "generic.fw.recovery", "severity": "CRIT"}, self.diagnosis()["unexplained"])
+
+    def test_asic_rule_explains_the_function_finding(self):
+        self.one_host(extra=[self.FW, self.DEVLINK])
+        r = self.write_json("r.json", catalog(rule("SITE-FW", "asic", {"fact": "severity", "op": "eq", "value": "CRIT"},
+                                                   1, explains=["generic.fw.recovery"])))
+        dg = self.diagnosis(rules=[r])
+        covers = [c for x in dg["recommendations"] for c in x["covers"]]
+        self.assertIn(["SITE1", self.HOST, "0000:01:00.1", "generic.fw.recovery"], covers)
+        self.assertNotIn(["SITE1", self.HOST, "0000:01:00.0", "generic.fw.recovery"], covers)
+        unexplained = [(u["target"], u["check_id"]) for u in dg["unexplained"]]
+        self.assertNotIn(("0000:01:00.1", "generic.fw.recovery"), unexplained)
+        self.assertIn(("0000:01:00.0", "generic.devlink.health.fw_fatal"), unexplained)   # not in 'explains'
+
+    def test_merged_recommendation_covers_each_hosts_functions(self):
+        other = dict(self.FW, target="0000:01:00.0")
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.sweep("SITE1", [("acme-s1-stop1d-01", self.ports4(), [self.FW], None),
+                             ("acme-s1-stop1d-02", self.ports4(), [other], None)])
+        r = self.write_json("r.json", catalog(rule("SITE-FW", "asic", {"fact": "severity", "op": "eq", "value": "CRIT"},
+                                                   1, explains=["generic.fw.recovery"])))
+        dg = self.diagnosis(rules=[r])
+        recs = [x for x in dg["recommendations"] if "SITE-FW" in [y["id"] for y in x["rules"]]]
+        self.assertEqual(len(recs), 1)                    # one recommendation listing both hosts
+        covers = [c for c in recs[0]["covers"] if c[2].count(".") == 1]
+        self.assertEqual(covers, [["SITE1", "acme-s1-stop1d-01", "0000:01:00.1", "generic.fw.recovery"],
+                                  ["SITE1", "acme-s1-stop1d-02", "0000:01:00.0", "generic.fw.recovery"]])
+        self.assertEqual([u for u in dg["unexplained"] if u["check_id"] == "generic.fw.recovery"], [])
+
+    def test_suppressed_function_record_gives_no_facts(self):
+        self.one_host(extra=[self.FW])
+        supp = self.write_json("s.json", {"schema_version": 1, "suppress": [
+            {"check_id": "generic.fw.recovery", "match": "^0000:01:00\\.1$", "reason": "card replaced"}]})
+        self.assertNotIn("checks", self.facts("asic", ["-R", self.root, "-S", supp])[self.ASIC])
+
+
 class TestXrayLoader(Phase7Base):
     HOST = "acme-s1-stop1d-01"
 

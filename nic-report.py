@@ -52,6 +52,9 @@
 #   - 2026-10-27: Fixes from a live sweep: window traffic up to CONTROL_TRAFFIC_BPS (control frames such as
 #                 LLDP) no longer counts as traffic, so an unused port can be idle; the narrative check reads the
 #                 report's own compound durations ('17 h 13 min') as one number
+#   - 2026-12-09: an ASIC-scope finding on one PCI function (full BDF: devlink health pci/BDF reporters,
+#                 generic.fw.recovery on a function without a netdev) counts toward its ASIC's severity and
+#                 checks facts, and an ASIC rule explaining its check covers it (#66)
 #
 # Version: 2.16.0
 """nic-report.py: single- and multi-site reports from nic-sweep sweeps and legacy nic-health CSV."""
@@ -2086,21 +2089,35 @@ def _robust_outlier(delta, st, margin):
     return delta <= -margin and (z is None or z <= -ROBUST_Z_MIN)
 
 
+def _fact_target(r):
+    """The target a record's finding counts toward in the facts: an ASIC-scope record on one PCI function (a full
+    BDF, e.g. devlink health's pci/BDF reporters or generic.fw.recovery on a function without a netdev) counts for
+    its ASIC (domain:bus:device, the generic.pcie.link target); any other record for its own target."""
+    t = r["target"]
+    if r["scope"] == "asic" and BDF_RE.match(t):
+        return t.rsplit(".", 1)[0]
+    return t
+
+
 def _finding_index(sites):
-    """{(site, host, target): (worst severity, sorted check ids)} over active WARN/CRIT/UNKNOWN results, and
-    {(site, host, target): {check_id}} of the suppressed ones."""
+    """{(site, host, target): (worst severity, sorted check ids)} over active WARN/CRIT/UNKNOWN results,
+    {(site, host, target): {check_id}} of the suppressed ones, and {(site, host, ASIC): {(BDF, check_id)}} of the
+    active findings on one PCI function that count for their ASIC (_fact_target)."""
     rank = {s: i for i, s in enumerate(SEVERITIES)}
-    out, suppressed = {}, collections.defaultdict(set)
+    out, suppressed, functions = {}, collections.defaultdict(set), collections.defaultdict(set)
     for s in sites:
         for h in s.hosts.values():
             for r in h.records:
-                key = (s.site, h.name, r["target"])
+                target = _fact_target(r)
+                key = (s.site, h.name, target)
                 if r.get("suppressed"):
                     suppressed[key].add(r["check_id"])
                 elif r["severity"] in FINDING_SEVERITIES:
                     sev, checks = out.get(key, ("OK", set()))
                     out[key] = (min(sev, r["severity"], key=lambda x: rank[x]), checks | {r["check_id"]})
-    return {k: (v[0], sorted(v[1])) for k, v in out.items()}, suppressed
+                    if target != r["target"]:
+                        functions[key].add((r["target"], r["check_id"]))
+    return {k: (v[0], sorted(v[1])) for k, v in out.items()}, suppressed, functions
 
 
 def _put(facts, **kv):
@@ -2110,7 +2127,7 @@ def _put(facts, **kv):
 def rule_targets(sites, report_ports, baseline_ports, a4, pcie, pt, multi, args):
     """Facts per target, by scope: {scope: [(key, facts)]} in a fixed order (design §6.3.1 facts table)."""
     margin = args.rx_delta_db
-    found, suppressed = _finding_index(sites)
+    found, suppressed, functions = _finding_index(sites)
     xray_of = {(p["site"], p["host"], p["port"]): p.get("xray") for p in report_ports}
     hosts = {(h.site, h.name): h for s in sites for h in s.hosts.values()}
     # Rx readings: per host and module type for the host delta; fleet medians from the A4 baseline for deep
@@ -2276,6 +2293,8 @@ def rule_targets(sites, report_ports, baseline_ports, a4, pcie, pt, multi, args)
                     f["pcie_below_cap"] = key in below
                 if key in found:
                     f["severity"], f["checks"] = found[key]
+                if key in functions:                # not a fact: what _covers adds for the explained checks
+                    f["_functions"] = sorted(functions[key])
                 asics_out.append((key, f))
     asic_index = {k: f for k, f in asics_out}
     # Ports on each ASIC (nic-xray device, else the predictable name); a host's unmapped ports with growing receive
@@ -2549,8 +2568,9 @@ def _fleet_covers(facts, rules):
 
 def _covers(r):
     """The findings a recommendation explains, as [site, host, target, check]: per port, ASIC, bond or host, the
-    checks its rules (modifiers included) explain; on an ASIC also the ports whose discards a discards-explaining rule names; for a
-    cross-site pattern, its places (linked patterns add theirs to the recommendation they are listed with)."""
+    checks its rules (modifiers included) explain; on an ASIC also the ports whose discards a discards-explaining rule names,
+    and its PCI functions' own records of the explained checks; for a cross-site pattern, its places (linked patterns
+    add theirs to the recommendation they are listed with)."""
     if r["scope"] == "fleet":
         return [list(c) for c in _fleet_covers(r["facts"], r["rules"])]
     explained = sorted({c for x in r["rules"] for c in x["explains"]})
@@ -2561,6 +2581,9 @@ def _covers(r):
     if r["scope"] == "asic" and NIC_DISCARDS in explained:
         out += [[k[0], k[1], port, NIC_DISCARDS] for fx, k in zip(r.get("all_facts", [r["facts"]]), r["keys"])
                 for port in fx.get("rx_discards_ports", [])]
+    if r["scope"] == "asic":
+        out += [[k[0], k[1], bdf, c] for fx, k in zip(r.get("all_facts", [r["facts"]]), r["keys"])
+                for bdf, c in fx.get("_functions", ()) if c in explained]
     for p in r.get("patterns", []):
         out += [list(c) for c in _fleet_covers(p["facts"], p["rule_objs"])]
     return out
