@@ -65,12 +65,14 @@ and a last one with
 .BR \-\-compare :
 .TP
 .B Executive summary
-Per site: hosts, clean share, hosts per verdict, a status icon and the number of
+One status line for the whole report (worst status, hosts per verdict, actions
+per priority); per site: hosts, clean share, hosts per verdict, a status icon and the number of
 recommended actions per priority; with
 .BR \-\-compare ,
 one line with the time between the two sweeps, the number of new, resolved and
-persisting findings, hosts rebooted and hosts not comparable; then the five most
-urgent recommendations and whether every finding is explained by one. With
+persisting findings, hosts rebooted and hosts not comparable; then the three most
+urgent recommendations, each with its action and the first sentence of its
+diagnosis, and whether every finding is explained by one. With
 .BR \-\-narrative ,
 a subsection
 .B 1.1 AI-written summary
@@ -78,7 +80,9 @@ follows (see
 .BR "AI-WRITTEN SUMMARY" ).
 .TP
 .B Coverage and comparability
-Hosts, roles, NIC ASICs and ports, ports with link, deep checks evaluated, FEC
+Hosts, roles, NIC cards (ASICs) and ports, ports with link, then under
+.B 2.1 Data quality
+(each row explained) deep checks evaluated, FEC
 modes, nic-health versions, how many hosts had typed metrics and how many
 recorded service-impact facts, sampling windows and collection dates; every host
 that was not collected; and caveats such as mixed tool versions, a mix of hosts
@@ -122,9 +126,10 @@ evaluated over facts per port, ASIC, bond, host, role group and fleet. Each
 recommendation names its site, hosts and target (with the LLDP neighbour when
 nic-xray saw one), a diagnosis, an action and every rule that fired on that
 target; hosts with the same finding are listed together, and a cross-site
-pattern is shown once, linked to the recommendations it spans. A last list,
+pattern is shown once, linked to the recommendations it spans. A recommendation
+on a card lists the findings of its PCI functions it covers. A last list,
 .BR "Unexplained, needs review" ,
-holds every finding no rule explains, so gaps in the catalog stay visible: a
+shown only when not empty, holds every finding no rule explains, so gaps in the catalog stay visible: a
 finding is explained only when a rule on its target, a modifier there or a
 cross-site pattern listing its place names its check in
 .BR explains .
@@ -398,10 +403,15 @@ Markdown (default), JSON with every computed value, HTML: one self-contained
 page (inline style, no scripts or remote resources; light and dark themes), or
 PDF through WeasyPrint (needs
 .BR \-o ):
-A4 with a cover page, contents with page numbers, a page break before each
-section, a running header with the section name, "Page N of M" and the
-classification label on every page, and landscape pages for tables too wide
-for portrait (rows over 150 characters or 10 or more columns).
+A4 with a cover page holding the status line and the contents with page
+numbers, a page break only before the recommended actions and the sections
+after them (other sections flow; short tables are never split), a running
+header with the section name and, with a classification, the label in bold in
+the header and the footer of every page, the prepared date and version in the
+footer, "Page N of M", and landscape pages for tables too wide for portrait
+(rows over 150 characters or 10 or more columns). Severity badges have distinct
+borders and recommendation markers are bordered badges, so they stay apart
+when printed in greyscale.
 .TP
 .BR \-o ", " \-\-output " " \fIFILE\fR
 Write to
@@ -736,7 +746,8 @@ and optionally logo files:
             "header_bg": "#DDE3EA", "header_fg": "#0B1F44"},
  "fonts": {"heading": ["Brand Sans Light"], "body": ["Brand Sans"]},
  "logos": {"cover": "logo-dark.svg", "header": "logo-light.png"},
- "labels": {"header_title": "NIC Health", "classification": "Internal"}}
+ "labels": {"header_title": "NIC Health", "classification": "Internal"},
+ "cover": "light"}
 .fi
 .RE
 .PP
@@ -759,7 +770,14 @@ named. Logos are plain file names inside the folder (no paths, no symbolic link
 leading outside), PNG, JPEG or SVG by content, at most 512 KiB, and are embedded
 as
 .B data:
-URIs: the cover logo is for the dark PDF cover, the header logo for the HTML
+URIs. The optional
+.B cover
+is
+.B dark
+(default: the brand gradient) or
+.B light
+(a white PDF cover with a brand rule, less ink; it uses the header logo). The
+cover logo is for the dark PDF cover, the header logo for the HTML
 title and the PDF page header; the PDF engine loads nothing but these
 .B data:
 URIs, so a reference inside an SVG logo is not followed.

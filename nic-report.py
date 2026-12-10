@@ -55,6 +55,12 @@
 #   - 2026-12-09: an ASIC-scope finding on one PCI function (full BDF: devlink health pci/BDF reporters,
 #                 generic.fw.recovery on a function without a netdev) counts toward its ASIC's severity and
 #                 checks facts, and an ASIC rule explaining its check covers it (#66)
+#   - 2026-12-10: UX review (#68-#72): one status line and the top three recommendations with their action in
+#                 section 1; findings worst host first with counts, units and the covering recommendation; a
+#                 function finding names its card; cards, functions and ports named consistently; a Data
+#                 quality sub-table; HTML table semantics, contents, skip link and links to section 7; PDF with
+#                 the contents and status on the cover, fewer page breaks, greyscale-safe badges and the
+#                 classification in the header; optional light PDF cover; --help examples
 #
 # Version: 2.16.0
 """nic-report.py: single- and multi-site reports from nic-sweep sweeps and legacy nic-health CSV."""
@@ -228,7 +234,8 @@ THEME_SCHEMA_VERSION = 1
 THEME_FILE = "theme.json"
 THEME_CSS_FILE = "extra.css"            # not supported: free-form CSS could change content (design §6.8)
 THEME_REQUIRED = ("schema_version", "name", "org", "colors")
-THEME_OPTIONAL = ("fonts", "logos", "labels")
+THEME_OPTIONAL = ("fonts", "logos", "labels", "cover")
+THEME_COVERS = ("dark", "light")            # PDF cover: a full-bleed brand gradient, or white (less ink, #71)
 THEME_COLORS = ("primary_dark", "primary", "accent", "link_dark", "header_bg", "header_fg")
 THEME_FONT_KEYS = ("heading", "body")
 THEME_LOGO_KEYS = ("cover", "header")       # cover: for dark backgrounds (PDF cover); header: for light ones
@@ -1449,8 +1456,15 @@ def findings(sites):
         for host in sorted(site.hosts.values(), key=lambda h: h.name):
             for r in _active(host.records):
                 if r["severity"] in FINDING_SEVERITIES:
-                    out.append(r)
-    out.sort(key=lambda r: (r["site"], r["host"], rank.get(r["severity"], 9), r["target"], r["check_id"]))
+                    card = _fact_target(r)
+                    out.append(dict(r, asic=card) if card != r["target"] else r)
+    worst = {}
+    for r in out:
+        key = (r["site"], r["host"])
+        worst[key] = min(worst.get(key, 9), rank.get(r["severity"], 9))
+    # Sites in order, then hosts by their worst finding (CRIT hosts first), then worst first within a host
+    out.sort(key=lambda r: (r["site"], worst[(r["site"], r["host"])], r["host"], rank.get(r["severity"], 9),
+                            r["target"], r["check_id"]))
     return out
 
 
@@ -1780,7 +1794,9 @@ RX_HOST_MIN_PEERS = 3                    # linked ports of the same module type 
 VLAN_MIN_HOSTS = 3                       # same-role hosts with LLDP VLANs on a port before drift is judged
 PRIORITY_ICON = {1: "🔴", 2: "🟠", 3: "🟡", 4: "🔵"}
 STATUS_ICON = {"CRIT": "🔴", "WARN": "🟡", "UNKNOWN": "⚪", "OK": "🟢"}
-TOP_SUMMARY = 5                          # recommendations repeated in the executive summary
+TOP_SUMMARY = 3                          # recommendations repeated in the executive summary, with their action
+NUM_CELL_RE = re.compile(r"^[−-]?[\d,]+(\.\d+)?( ?%)?$")
+SEV_ICON = {"CRIT": "🔴", "WARN": "🟡", "UNKNOWN": "⚪", "OK": "🟢", "N/A": "⚪"}   # never colour alone (#70)
 # Facts a check's record gives: dropped for a target whose record of that check was suppressed (§6.3 A7), so a
 # suppressed result is neither a recommendation nor unexplained. Also the default of a rule's 'explains': the checks
 # whose facts its 'when' reads (asic facts never collide with port ones, so one table serves both scopes)
@@ -2426,7 +2442,7 @@ def diagnose(targets, catalog, multi):
         score, notes = float(base), []
         for m in mods:
             score -= m["raise"]
-            notes.append(f"raised {m['raise']} level(s) by {m['id']}")
+            notes.append(f"raised {_plural(m['raise'], 'level')} by {m['id']}")
         why = _impact(f) if scope == "port" else None
         if why:
             score -= IMPACT_RAISE
@@ -2882,6 +2898,9 @@ def load_theme(path):
     for key, text in labels.items():
         if not (isinstance(text, str) and CONTROL_RE.sub("", text).strip() and len(text) <= MAX_LABEL):
             raise InputError(f"{where}: labels.{key} must be a non-empty string of up to {MAX_LABEL} characters")
+    cover = doc.get("cover", THEME_COVERS[0])
+    if cover not in THEME_COVERS:
+        raise InputError(f"{where}: 'cover' must be one of {', '.join(THEME_COVERS)}, not {cover!r}")
     logos = {key: _logo_uri(_theme_file(real_dir, name, f"logo {key}", LOGO_MAX_BYTES), f"logo {key} ({name})")
              for key, name in _theme_section(doc, "logos", THEME_LOGO_KEYS, where).items()}
     notices = []
@@ -2897,6 +2916,7 @@ def load_theme(path):
     return {"name": doc["name"], "org": " ".join(CONTROL_RE.sub("", doc["org"]).split()),
             "colors": {k: colors[k] for k in THEME_COLORS}, "fonts": {k: list(fonts.get(k, [])) for k in THEME_FONT_KEYS},
             "logos": logos, "labels": {k: " ".join(CONTROL_RE.sub("", v).split()) for k, v in labels.items()},
+            "cover": cover,
             "warnings": warnings, "notices": notices}
 
 
@@ -2937,8 +2957,80 @@ def md_inline(v, literal=False):
 
 
 def _badge(v):
-    """A severity or verdict the report computed, shown as a badge (HTML); untrusted text never becomes one."""
-    return _MD(f"**{v}**") if v in SEVERITIES else v
+    """A severity or verdict the report computed, shown as its icon and a badge (HTML): never colour or bold alone
+    (#70); untrusted text never becomes one."""
+    return _MD(f"{SEV_ICON[v]} **{v}**") if v in SEVERITIES else v
+
+
+def _plural(n, word, many=None):
+    """'1 level', '2 levels' ('many' for an irregular plural)."""
+    return f"{n:,} {word if n == 1 else many or word + 's'}"
+
+
+def _stamp(stamp):
+    """A sweep directory time as '2026-10-27 14:30 UTC' (the raw text when it is not one)."""
+    dt = sweep_stamp_dt(stamp)
+    return dt.strftime("%Y-%m-%d %H:%M UTC") if dt else md_inline(stamp)
+
+
+def _card_of(target):
+    """The card (ASIC, dddd:bb:dd) of a PCI function target (full BDF); None for any other target."""
+    return target.rsplit(".", 1)[0] if BDF_RE.match(target or "") else None
+
+
+def _target_md(r):
+    """A finding's target for Markdown: a PCI function names its card (#68)."""
+    text = f"`{md_inline(r['target'], literal=True)}`"
+    card = r.get("asic") or (_card_of(r["target"]) if r.get("scope") == "asic" else None)
+    return text + (f" (function of card `{md_inline(card, literal=True)}`)" if card else "")
+
+
+def _value_md(r):
+    """A finding's value with its unit when the record has one ('1 message/1440m')."""
+    value = md_inline(r["value"])
+    if not value:
+        return "—"
+    unit = md_inline(r.get("unit") or "")
+    return f"{value} {unit}" if unit and not value.endswith(unit) else value
+
+
+def _covered_by(result):
+    """{(site, host, target, check): [recommendation ids]} from every recommendation's covers."""
+    out = collections.defaultdict(list)
+    for r in result["diagnosis"]["recommendations"]:
+        for c in r["covers"]:
+            ids = out[tuple(c)]
+            if r["id"] not in ids:
+                ids.append(r["id"])
+    return out
+
+
+def _rec_link(rid):
+    """A recommendation reference, bold: the Markdown stays free of links and raw HTML (untrusted text can never
+    form one); the HTML turns report-built bold 'Rn' into a link to section 7 (#69)."""
+    return f"**{rid}**"
+
+
+def status_line(result):
+    """One line for the whole report: worst site status, hosts per verdict and actions per priority (#69)."""
+    dg = result["diagnosis"]
+    summ = dg["summary"]
+    worst = next((k for k in ("CRIT", "WARN", "UNKNOWN") if any(st["status"] == k for st in summ)), "OK")
+    hosts = sum(st["hosts"] for st in summ)
+    counts = {k: sum(st["by_verdict"][k] for st in summ) for k in ("CRIT", "WARN", "UNKNOWN")}
+    collected, clean = sum(st["collected"] for st in summ), sum(st["clean"] for st in summ)
+    parts = [f"{n:,} of {hosts:,} hosts {k}" for k, n in counts.items() if n]
+    if not parts:                          # never claim "all clean" for hosts that were not collected
+        parts = [f"all {hosts:,} hosts clean" if collected == hosts else
+                 f"{clean:,} of {hosts:,} hosts clean" if collected else f"none of {hosts:,} hosts collected"]
+    if 0 < collected < hosts:
+        parts.append(f"{hosts - collected:,} not collected")
+    pr = collections.Counter(r["priority"] for r in dg["recommendations"])
+    acts = ", ".join(f"{pr[p]:,} P{p}" for p in PRIORITIES if pr[p])
+    if not dg["catalogs"]:
+        acts = "no rule catalog"
+    return (f"**Status:** {STATUS_ICON[worst]} **{worst}** · " + ", ".join(parts)
+            + f" · {('actions: ' + acts) if acts and dg['catalogs'] else acts or 'no action'}")
 
 
 def _verdict_cell(verdict, before):
@@ -2946,8 +3038,14 @@ def _verdict_cell(verdict, before):
 
 
 def md_table(head, rows):
-    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-    out += ["| " + " | ".join(md_cell(c) for c in row) + " |" for row in rows]
+    """A Markdown table; a column whose every value is a number (or —) is right-aligned ('---:', #70)."""
+    cells = [[md_cell(c) for c in row] for row in rows]
+    align = []
+    for j in range(len(head)):
+        col = [r[j] for r in cells if j < len(r) and r[j] != "—"]
+        align.append("---:|" if col and all(NUM_CELL_RE.match(c) for c in col) else "---|")
+    out = ["| " + " | ".join(head) + " |", "|" + "".join(align)]
+    out += ["| " + " | ".join(r) + " |" for r in cells]
     return "\n".join(out)
 
 
@@ -2964,7 +3062,7 @@ def render_md(result, sites, missing, args, now):
     sources = []
     for s in sites:
         if s.source == "sweep":
-            sources.append(f"{s.site} sweep {md_inline(s.stamp)}")
+            sources.append(f"{s.site} sweep {_stamp(s.stamp)}")
         else:
             sources.append(f"{s.site} imported CSV")
     md += [f"- **Prepared:** {now.strftime('%Y-%m-%d')} · **Sites:** {len(sites)}"
@@ -2988,8 +3086,14 @@ def render_md(result, sites, missing, args, now):
     if multi:
         rows.append(["Roles", *[", ".join(f"{k}×{v}" for k, v in c["roles"].items()) for c in cov["groups"]]])
     rows += [
-        ["NIC ASICs / ports", *[f"{c['asics']} / {c['ports']}" for c in cov["groups"]]],
+        ["NIC cards (ASICs) / ports", *[f"{c['asics']} / {c['ports']}" for c in cov["groups"]]],
         ["Ports with link", *[c["ports_with_link"] for c in cov["groups"]]],     # None (—) on nic-health < 2.12
+        ["Window", *[", ".join(f"{i} s" for i in c["intervals_s"]) for c in cov["groups"]]],
+        ["Collected on", *[", ".join(c["dates"]) for c in cov["groups"]]],
+    ]
+    md += [md_table(head, rows), ""]
+    # Data quality (#72): what the data could tell, apart from what was swept
+    quality = [
         ["Deep checks evaluated", *[c["deep_checks_evaluated"] for c in cov["groups"]]],
         ["FEC in use", *[" · ".join(f"{k} {v}" for k, v in c["fec"].items()) for c in cov["groups"]]],
         ["nic-health version", *[", ".join(c["tool_versions"]) for c in cov["groups"]]],
@@ -2998,10 +3102,14 @@ def render_md(result, sites, missing, args, now):
         ["Hosts with nic-xray", *[c["hosts_with_xray"] for c in cov["groups"]]],
         ["Optics from deep / nic-xray / none", *[f"{c['optics']['deep']} / {c['optics']['nic-xray']} / {c['optics']['none']}"
                                                  for c in cov["groups"]]],
-        ["Window", *[", ".join(f"{i} s" for i in c["intervals_s"]) for c in cov["groups"]]],
-        ["Collected on", *[", ".join(c["dates"]) for c in cov["groups"]]],
     ]
-    md += [md_table(head, rows), ""]
+    md += ["### 2.1 Data quality", "", md_table(head, quality), "",
+           "- **Deep checks evaluated:** `mlx5.deep.*` results (nic-health `-l deep`: module, FEC and BER readings).",
+           "- **Typed metrics / impact facts:** hosts whose nic-health gives typed values (JSON schema 2), then hosts "
+           "with service-impact facts (bond, in use, traffic); older hosts fall back to parsing the evidence text.",
+           "- **Hosts with nic-xray:** hosts with an inventory (LLDP peer, bond, VLANs, placement) next to nic-health.",
+           "- **Optics from:** ports whose optics come from nic-health deep mode, from nic-xray (`ethtool -m`), "
+           "or from neither.", ""]
     if cov["not_collected"]:
         md += ["**Hosts not collected**", "",
                md_table(["Site", "Host", "Status", "Exit", "Problem"],
@@ -3024,7 +3132,7 @@ def render_md(result, sites, missing, args, now):
                         [[r["role"], r["hosts"], *[r["by_verdict"][k] for k in VERDICTS],
                           f"{r['clean_pct']}%" if r["clean_pct"] is not None else None] for r in v["roles"]]), ""]
         if not multi:
-            md += [md_table(["Host", "Role", "Status", "Verdict"],
+            md += [md_table(["Host", "Role", "Collection", "Verdict"],
                             [[h["host"], h["role"], h["status"], _verdict_cell(h["verdict"], h.get("verdict_before"))]
                              for h in v["hosts_detail"]]), ""]
 
@@ -3034,6 +3142,12 @@ def render_md(result, sites, missing, args, now):
     if not fnd:
         md += ["No WARN, CRIT or UNKNOWN result.", ""]
     else:
+        md += ["Hosts with the worst findings first; within a host, worst first. → Rn: the recommendation in "
+               "section 7 that covers the finding.", ""]
+        covered = _covered_by(result)
+        per_host = collections.defaultdict(collections.Counter)
+        for r in fnd:
+            per_host[(r["site"], r["host"])][r["severity"]] += 1
         current = None
         for r in fnd:
             key = (r["site"], r["host"])
@@ -3041,12 +3155,16 @@ def render_md(result, sites, missing, args, now):
                 current = key
                 if md[-1] != "":
                     md.append("")
-                md += [f"### {r['site'] + ' · ' if multi else ''}{r['host']}", ""]
+                n = per_host[key]
+                md += [f"### {r['site'] + ' · ' if multi else ''}{r['host']}", "",
+                       " · ".join(f"{n[k]:,} {k}" for k in FINDING_SEVERITIES if n[k]), ""]
             raw = r["evidence"] or ""
             ev = md_inline(raw[:MAX_EVIDENCE]) + ("…" if len(raw) > MAX_EVIDENCE else "")   # cut before entities
             svc = service_label(r.get("service"))
-            md.append(f"- **{r['severity']}** `{md_inline(r['target'], literal=True)}` `{md_inline(r['check_id'], literal=True)}`: "
-                      f"{md_inline(r['value']) or '—'}" + (f" ({md_inline(svc)})" if svc else ""))
+            recs = covered.get((r["site"], r["host"], r["target"], r["check_id"]), [])
+            md.append(f"- {_badge(r['severity'])} {_target_md(r)} `{md_inline(r['check_id'], literal=True)}`: "
+                      f"{_value_md(r)}" + (f" ({md_inline(svc)})" if svc else "")
+                      + (" → " + ", ".join(_rec_link(x) for x in recs) if recs else ""))
             if ev:
                 md.append(f"  - Evidence: {ev}")
             if r["hint"]:
@@ -3109,14 +3227,14 @@ def render_md_baselines(result, multi):
     if b["whole_dbm_sites"]:
         md[-2:-2] = [f"Power at {', '.join(b['whole_dbm_sites'])} was recorded in whole dBm: differences under 2 dB "
                      "are not significant there, and minima and p5 values lean on that rounding.", ""]
-    md += [md_table(["Module type", "Ports", "Min", "p5", "Median", "Max"],
+    md += [md_table(["Module type", "Ports", "Min (dBm)", "p5 (dBm)", "Median (dBm)", "Max (dBm)"],
                     [[t, st["ports"], _f(st["min"]), _f(st["p5"]), _f(st["median"]), _f(st["max"])]
                      for t, st in b["rx_by_module_type"].items()]) if b["rx_by_module_type"]
            else "No module type has enough ports with an Rx reading for a baseline.", ""]
     md += ["### 5.2 Receive power outliers", "",
            "At least the configured margin below the median for the module type, with a robust score "
            f"(median/MAD) of at least {ROBUST_Z_MIN:g}.", ""]
-    md += [md_table(["Host", "Port", "Role", "Module type", "Rx dBm", "Median", "Δ dB", "Robust z"],
+    md += [md_table(["Host", "Port", "Role", "Module type", "Rx (dBm)", "Median (dBm)", "Δ (dB)", "Robust z"],
                     [[_where(o, multi), o["port"], o["role"], o["module_type"], _f(o["rx_dbm"]), _f(o["median_dbm"]),
                       _f(o["delta_db"], 1), o["robust_z"]] for o in b["rx_outliers"]]) if b["rx_outliers"]
            else "No outlier.", ""]
@@ -3134,7 +3252,7 @@ def render_md_baselines(result, multi):
     for n in notes:
         md += [md_inline(n), ""]
     md += ["### 5.3 Transmit power by module type", ""]
-    md += [md_table(["Module type", "Ports", "Min", "Median", "Max"],
+    md += [md_table(["Module type", "Ports", "Min (dBm)", "Median (dBm)", "Max (dBm)"],
                     [[t, st["ports"], _f(st["min"]), _f(st["median"]), _f(st["max"])]
                      for t, st in b["tx_by_module_type"].items()]) if b["tx_by_module_type"] else "No Tx baseline.", ""]
     md += ["### 5.4 Link errors since boot", "", "Uncorrectable symbol errors (rx_symbol_err_phy) since boot.", ""]
@@ -3160,12 +3278,12 @@ def render_md_baselines(result, multi):
     md.append("")
     pc = b["pcie"]
     if pc["below_capability"]:
-        md += [md_table(["Host", "ASIC", "Role", "Trained", "Supported"],
+        md += [md_table(["Host", "Card", "Role", "Trained", "Supported"],
                         [[_where(x, multi), x["asic"], x["role"], x["value"], x["threshold"]] for x in pc["below_capability"]]), ""]
     else:
         md += ["Every PCIe link trained at what the card and its slot support.", ""]
     if pc["slot_limited"]:
-        md += ["NIC ASICs in a slot narrower or slower than the card (OK, by design): "
+        md += ["Cards in a slot narrower or slower than the card supports (OK, by design): "
                + ", ".join(f"{v} at {k}" for k, v in pc["slot_limited"].items()) + ".", ""]
     return md
 
@@ -3183,12 +3301,12 @@ def render_md_patterns(result, multi):
         md += ["Hosts have no role (use -r/--role-regex): within-site patterns group all hosts of a site, "
                "and cross-site patterns and VLAN drift need roles.", ""]
     if pt["within_sites"]:
-        md += ["**Within a site:** the same issue on the same port or ASIC in two or more hosts of a role.", "",
-               md_table(["Site", "Role", "Issue", "Port / ASIC", "Hosts"],
+        md += ["**Within a site:** the same issue on the same port or card in two or more hosts of a role.", "",
+               md_table(["Site", "Role", "Issue", "Port / card", "Hosts"],
                         [[w["site"], w["role"], w["issue"], w["target"], f"{len(w['hosts'])} of {w['role_hosts']}: "
                           + ", ".join(w["hosts"])] for w in pt["within_sites"]]), ""]
     else:
-        md += ["No issue repeats on the same port or ASIC across hosts of a role.", ""]
+        md += ["No issue repeats on the same port or card across hosts of a role.", ""]
     if multi:
         if pt["across_sites"]:
             md += ["**Across sites:** the same issue on the same role at two or more sites, a hint of a shared cause "
@@ -3205,7 +3323,8 @@ def _rec_target(r, multi):
     """Where a recommendation applies, for Markdown: site and hosts, the port/ASIC/bond, and the LLDP peer."""
     where = f"{r['site']} " if multi and r["site"] else ""
     if r["scope"] in ("port", "asic", "bond"):
-        text = f"{where}{', '.join(r['hosts'])} `{md_inline(r['target'], literal=True)}`"
+        kind = {"asic": "card ", "bond": "bond "}.get(r["scope"], "")
+        text = f"{where}{', '.join(r['hosts'])} {kind}`{md_inline(r['target'], literal=True)}`"
         if r["peers"]:
             text += " ↔ " + ", ".join(f"`{md_inline(x, literal=True)}`" + (f" (LLDP from sweep {md_inline(st)})" if st else "")
                                       for x, st in zip(r["peers"], r.get("peer_sweeps") or [None] * len(r["peers"])))
@@ -3218,14 +3337,22 @@ def _rec_target(r, multi):
 
 
 def _rec_line(r, multi):
+    """'🔴 **R1 · P1** host card `0000:86:00`': in HTML the marker is a bordered badge linking to section 7, not
+    only an emoji (#69, #71)."""
     return f"{PRIORITY_ICON[r['priority']]} **{r['id']} · P{r['priority']}** {_rec_target(r, multi)}"
+
+
+def _first_sentence(text):
+    """The first sentence of a filled template (the whole text when it has one)."""
+    m = re.match(r"(.+?[.!?])(\s|$)", text)
+    return m.group(1) if m else text
 
 
 def render_md_summary(result, multi):
     """Section 1: site status (A2) and the top recommendations, from templates (design §6.3.3)."""
     dg = result["diagnosis"]
     recs = dg["recommendations"]
-    md = ["## 1. Executive summary", ""]
+    md = ["## 1. Executive summary", "", status_line(result), ""]
     rows = []
     for st in dg["summary"]:
         here = collections.Counter(r["priority"] for r in recs if r["site"] == st["site"])
@@ -3240,8 +3367,12 @@ def render_md_summary(result, multi):
         md += ["No rule catalog loaded: no recommendations (see section 7).", ""]
         return md
     if recs:
-        md += [f"**Top recommendations** (all {len(recs)} in section 7, with their rules)", ""]
-        md += [f"- {_rec_line(r, multi)}: {md_inline(r['diagnosis'])}" for r in recs[:TOP_SUMMARY]] + [""]
+        md += [f"**Top recommendations** ({min(len(recs), TOP_SUMMARY)} of {len(recs)}; all in section 7, with their rules)", ""]
+        for r in recs[:TOP_SUMMARY]:
+            md += [f"- {_rec_line(r, multi)}",
+                   f"  - Action: {md_inline(r['action'])}",
+                   f"  - Why: {md_inline(_first_sentence(r['diagnosis']))}"]
+        md.append("")
     else:
         md += ["No rule matched: no recommendation.", ""]
     n = len(dg["unexplained"])
@@ -3256,17 +3387,24 @@ def render_md_actions(result, multi):
     md = ["## 7. Recommended actions (priority order)", ""]
     if not dg["catalogs"]:
         return md + [f"No rule catalog was found ({RULES_FILE}); give one with -u/--rules or {RULES_ENV}.", ""]
-    cats = "; ".join(f"{md_inline(os.path.basename(c['file']))} (catalog {md_inline(c['catalog_version'])}, {c['rules']} rules"
+    cats = "; ".join(f"{md_inline(os.path.basename(c['file']))} (catalog {md_inline(c['catalog_version'])}, {_plural(c['rules'], 'rule')}"
                      + (f"; overrides {', '.join(c['overrides'])}" if c["overrides"] else "") + ")" for c in dg["catalogs"])
     md += [f"Rule catalogs: {cats}. Ranked by priority (P1 act now … P4 informational) after modifiers and service "
            "impact, then activity in the window, number of hosts and place. Matches on one target are merged into one "
            "recommendation that cites every rule.", ""]
     if not dg["recommendations"]:
         md += ["No rule matched.", ""]
+    sev_of = {(x["site"], x["host"], x["target"], x["check_id"]): x["severity"] for x in result["findings"]}
     for r in dg["recommendations"]:
         md.append(f"- {_rec_line(r, multi)}")
         md.append(f"  - Diagnosis: {md_inline(r['diagnosis'])}")
         md.append(f"  - Action: {md_inline(r['action'])}")
+        if r["scope"] == "asic":           # the card's functions' own findings it covers (#68)
+            fn = [c for c in r["covers"] if _card_of(c[2]) and tuple(c) in sev_of]
+            if fn:
+                md.append("  - Covers on its functions: " + "; ".join(
+                    f"{_badge(sev_of[tuple(c)])} `{md_inline(c[2], literal=True)}` `{md_inline(c[3], literal=True)}`"
+                    + (f" ({c[1]})" if len(r["hosts"]) > 1 else "") for c in fn))
         for m in r["modifiers"]:
             md.append(f"  - Also: {md_inline(m['diagnosis'])} {md_inline(m['action'])}")
         for p in r["patterns"]:
@@ -3275,13 +3413,18 @@ def render_md_actions(result, multi):
                       + (f" Linked: {', '.join(also)}." if also else ""))
         rules = ", ".join(f"{x['id']} ({'P' + str(x['priority']) if x['priority'] != MODIFIER else MODIFIER})"
                           for x in r["rules"])
+        md.append(f"  - Rules: {rules}")
         adj = "; ".join(r["adjustments"])
-        md.append(f"  - Rules: {rules} · base P{r['base_priority']}" + (f"; {md_inline(adj)}" if adj else ""))
-    md += ["", "### 7.1 Unexplained, needs review", ""]
+        if adj or r["priority"] != r["base_priority"]:
+            md.append(f"  - Ranking: base P{r['base_priority']}" + (f"; {md_inline(adj)}" if adj else "")
+                      + (f" → P{r['priority']}" if r["priority"] != r["base_priority"] else ""))
     un = dg["unexplained"]
-    md += [md_table(["Host", "Target", "Check", "Severity"],
-                    [[_where(x, multi), x["target"], x["check_id"], _badge(x["severity"])] for x in un]) if un
-           else "None: every finding is covered by a recommendation.", ""]
+    if un:                              # none: section 1 already says every finding is explained (#69)
+        md += ["", "### 7.1 Unexplained, needs review", "",
+               md_table(["Host", "Target", "Check", "Severity"],
+                        [[_where(x, multi), x["target"], x["check_id"], _badge(x["severity"])] for x in un]), ""]
+    else:
+        md.append("")
     return md
 
 
@@ -3430,13 +3573,29 @@ background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
 .tbl{overflow-x:auto;margin:10px 0 16px;border:1px solid var(--line);border-radius:8px}
 table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{padding:6px 10px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
 thead th{background:var(--panel);white-space:nowrap}tbody tr:last-child td{border-bottom:0}
-.sev{display:inline-block;font-weight:700;font-size:.75rem;padding:1px 7px;border-radius:999px}
+.sev{display:inline-block;font-weight:700;font-size:.75rem;padding:0 7px;border-radius:999px;border:1.5px solid transparent}
+.sev-CRIT{border-color:currentColor}.sev-WARN{border-style:dashed;border-color:currentColor}
+.prio{display:inline-block;font-weight:700;font-size:.8rem;padding:0 6px;border-radius:4px;color:var(--fg);
+text-decoration:none;border:1.5px solid var(--fg)}.p1{border-width:3px}.p3{border-style:dashed}.p4{border-style:dotted}
+.num{text-align:right;font-variant-numeric:tabular-nums}.emo{font-size:.95em}
+.tbl{background:linear-gradient(to right,var(--bg) 30%,transparent) left/32px 100% no-repeat local,
+linear-gradient(to left,var(--bg) 30%,transparent) right/32px 100% no-repeat local,
+radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent) left/10px 100% no-repeat scroll,
+radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) right/10px 100% no-repeat scroll}
+.tbl:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.toc{margin:18px 0;padding:10px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.toc-title{font-weight:700;margin:0 0 4px}.toc ol{margin:0;padding-left:0;list-style:none}.toc ol ol{padding-left:18px}
+.skip{position:absolute;left:-9999px;top:8px}.skip:focus{left:16px;z-index:1;background:var(--bg);padding:4px 8px}
 .sev-CRIT{color:var(--crit);background:var(--crit-bg)}.sev-WARN{color:var(--warn);background:var(--warn-bg)}
 .sev-OK{color:var(--ok);background:var(--ok-bg)}.sev-UNKNOWN,.sev-NA{color:var(--na);background:var(--na-bg)}
-footer{margin-top:40px;color:var(--muted);font-size:.8rem;border-top:1px solid var(--line);padding-top:10px}
-.attrib{color:var(--muted);font-size:.78rem;margin:8px 0 0}.cover-logo{display:block;height:44px;margin:0 0 14px}
-@media (max-width:640px){h1{font-size:1.35rem}main{padding:18px 16px 40px}}
-@media print{body{font-size:10pt}.tbl{overflow:visible}tr{break-inside:avoid}h2{break-after:avoid}}
+footer{max-width:1100px;margin:0 auto;padding:10px 16px 28px;color:var(--muted);font-size:.8rem;
+border-top:1px solid var(--line)}
+.attrib{color:var(--muted);font-size:.82rem;margin:8px 0 0}.cover-logo{display:block;height:44px;margin:0 0 14px}
+@media (max-width:640px){h1{font-size:1.35rem}main{padding:18px 16px 40px}
+tbody th:first-child,tbody td:first-child{position:sticky;left:0;background:var(--bg)}}
+@media print{body{font-size:10pt}.tbl{overflow:visible;background:none}tr{break-inside:avoid}h2{break-after:avoid}
+thead{display:table-header-group}a{color:inherit;text-decoration:none}.skip,.toc{display:none}
+.sev,.prio{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 """
 # Severity badge colours (light, dark), as in HTML_CSS. Themes set brand colours only and never these; with a
 # theme they are also locked with !important, as is the visibility of the attribution (design §6.8)
@@ -3455,49 +3614,70 @@ LOCKED_CSS = ("\n.sev{display:inline-block!important;visibility:visible!importan
 PRINT_CSS = """
 @page{size:A4;margin:20mm 16mm 18mm;font-family:%(font)s;
  @top-left{content:element(runtitle)}
- @top-right{content:string(section);font-size:8pt;color:#5b6475}
- @bottom-left{content:element(runclass)}
+ @top-right{content:string(section,start);font-size:8pt;color:#5b6475;text-align:right}
+ @bottom-left{content:string(dated);font-size:7.5pt;color:#5b6475}
+ @bottom-center{content:string(cls);font-size:8.5pt;font-weight:700;color:#1d2330}
  @bottom-right{content:"Page " counter(page) " of " counter(pages);font-size:8pt;color:#5b6475}}
 @page :first{margin:0;@top-left{content:none}@top-center{content:none}@top-right{content:none}
- @bottom-left{content:none}@bottom-right{content:none}}
+ @bottom-left{content:none}@bottom-center{content:none}@bottom-right{content:none}}
 @page wide{size:A4 landscape;margin:16mm 14mm 16mm}
 :root{--bg:#fff;--fg:#1d2330;--panel:#f3f5f8;--line:#d5dae2;--cover-from:#1f3f8f;--cover-to:#2457c5}
-.run-title{position:running(runtitle);font-size:8pt;color:#5b6475}
-.run-class{position:running(runclass);font-size:7.5pt;color:#5b6475}
+.run-title{position:running(runtitle);font-size:8pt;color:#5b6475;white-space:nowrap}
+.run-dated{string-set:dated content(text);font-size:0;height:0;margin:0}
+.cover-class{string-set:cls content(text)}
 .run-logo{position:running(runlogo)}.run-logo img{height:7mm}
 body{font-family:%(font)s;font-size:9.6pt;line-height:1.45}
 code{font-family:"Liberation Mono","DejaVu Sans Mono",monospace}
 main{max-width:none;padding:0}
-.cover{height:297mm;margin:0;padding:60mm 22mm 0;border:0;position:relative;break-after:page;color:#fff;
+.cover{height:297mm;margin:0;padding:34mm 22mm 0;border:0;position:relative;break-after:page;color:#fff;
  background:linear-gradient(180deg,var(--cover-from) 0,var(--cover-to) 100%%)}
-.cover h1{font-size:28pt;line-height:1.15;color:#fff;margin:0 0 14mm}
+.cover h1{font-size:26pt;line-height:1.15;color:#fff;margin:0 0 8mm}
+.cover .status{font-size:12pt;margin:6mm 0;color:#fff}
+.cover .toc{display:block;margin:8mm 0 0;padding:0;border:0;background:none;color:#e6ecfa}
+.cover .toc-title{font-size:12pt;margin:0 0 2mm;color:#fff}
+.cover .toc li{margin:1.2mm 0;font-size:9.5pt}.cover .toc a{color:#e6ecfa}
+.cover.light{background:#fff;color:#1d2330;border-top:6mm solid var(--cover-from)}
+.cover.light h1,.cover.light .status,.cover.light .toc-title{color:#1d2330}
+.cover.light .meta,.cover.light .toc,.cover.light .toc a{color:#3a4252}
 .cover .meta{color:#e6ecfa;font-size:11pt}.cover .meta li{margin:2.5mm 0}
 .cover code{background:rgba(255,255,255,.16);color:#fff}
 .cover .cover-logo{height:24mm;margin:0 0 18mm}
 .cover .attrib,.cover-class{background:#0b1220;color:#f3f5f8;padding:2mm 3mm;font-size:8pt;margin:0}
 .cover .attrib{position:absolute;left:22mm;right:22mm;bottom:14mm}
 .cover-class{position:absolute;left:22mm;right:22mm;top:14mm;font-weight:700}
-.toc{break-after:page}
-.toc h2{font-size:16pt;margin:0 0 8mm;padding-bottom:3mm;border-bottom:2px solid var(--accent)}
-.toc ol{list-style:none;padding:0;margin:0}.toc li{margin:3.5mm 0;font-size:11pt}
-.toc a{color:var(--fg);text-decoration:none}
-.toc a::after{content:leader(".") target-counter(attr(href), page);color:var(--muted)}
-h2{break-before:page;string-set:section content(text);font-size:15pt;margin:0 0 5mm;border-bottom:2px solid var(--accent)}
+.toc ol{list-style:none;padding:0;margin:0}.toc ol ol{padding-left:5mm}
+.toc a{text-decoration:none}
+.toc a::after{content:leader(".") target-counter(attr(href), page)}
+h2{break-after:avoid;string-set:section content(text);font-size:15pt;margin:9mm 0 4mm;border-bottom:2px solid var(--accent)}
+h2.pb{break-before:page;margin-top:0}
+.tbl.short{break-inside:avoid}
+main>ul>li{break-inside:avoid}
 h3{break-after:avoid;margin:7mm 0 3mm}
 p,li{orphans:3;widows:3}
 .tbl{overflow:visible;border:0;border-radius:0}
-table{font-size:8.6pt;border:1px solid var(--line)}
+table{font-size:9pt;border:1px solid var(--line)}
 thead{display:table-header-group}
 tr{break-inside:avoid}
 th,td{padding:4.5px 7px}
 .wide{page:wide}
-footer{font-size:7.5pt;break-inside:avoid}
+footer{font-size:7.5pt;break-inside:avoid;max-width:none;padding:4mm 0 0}
+.skip{display:none}
+.sev,.prio{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.emo{font-size:.9em}
 """ % {"font": FONT_FALLBACK}
 # Lines that start a block in markdown_to_html (everything else continues a paragraph)
 BLOCK_START_RE = re.compile(r"^(#{1,3} |\||- |---$)")
 MD_ENTITIES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 MD_ENTITY_RE = re.compile("|".join(MD_ENTITIES))
 SEV_BADGES = {"CRIT": "CRIT", "WARN": "WARN", "OK": "OK", "UNKNOWN": "UNKNOWN", "N/A": "NA"}
+# Icons the report prints next to words that carry the meaning: hidden from screen readers (#70)
+DECORATIVE = "🔴🟠🟡🔵🟢⚪🩺🤖"
+# Report-built bold recommendation references become links to section 7 (untrusted text never forms bold)
+REC_MARK_RE = re.compile(r"<strong>R(\d+) · P([1-4])</strong>")
+REC_REF_RE = re.compile(r"<strong>R(\d+)</strong>")
+PAGE_BREAK_SECTIONS = ("sec-7", "sec-8", "sec-9")   # PDF: recommendations and what follows start a page
+SHORT_TABLE_ROWS = 15                              # PDF: a table this short is never split across pages
+HEADING_NUM_RE = re.compile(r"^(\d+)(?:\.(\d+))?\.?\s")
 
 
 def _html_inline(text):
@@ -3512,19 +3692,32 @@ def _html_inline(text):
         part = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", part)
         for word, cls in SEV_BADGES.items():
             part = part.replace(f"<strong>{word}</strong>", f'<span class="sev sev-{cls}">{word}</span>')
+        part = REC_MARK_RE.sub(r'<a class="prio p\2" href="#rec-\1">R\1 · P\2</a>', part)
+        part = REC_REF_RE.sub(r'<a href="#rec-\1">R\1</a>', part)
+        for ch in DECORATIVE:
+            part = part.replace(ch, f'<span class="emo" aria-hidden="true">{ch}</span>')
         out.append(part)
     return "".join(out)
 
 
-def _html_cell(text, tag):
-    return f"<{tag}>{_html_inline(text.strip())}</{tag}>"
+def _html_cell(text, tag, attrs=""):
+    return f"<{tag}{attrs}>{_html_inline(text.strip())}</{tag}>"
+
+
+def _heading_id(text, counter):
+    """'sec-7' for '7. …', 'sec-5-1' for '5.1 …'; numberless headings get 'h-N'."""
+    m = HEADING_NUM_RE.match(text)
+    if not m:
+        return f"h-{counter}"
+    return f"sec-{m.group(1)}" + (f"-{m.group(2)}" if m.group(2) else "")
 
 
 def markdown_to_html(md, paged=False):
     """The report's Markdown subset (headings, meta list, tables, lists, paragraphs, rules) to HTML. Section
     headings get ids (sec-N) for the PDF contents; paged, a wide table moves to a landscape page with its lead."""
-    lines, out, i, sections = md.split("\n"), [], 0, 0
+    lines, out, i, count = md.split("\n"), [], 0, 0
     split_row = lambda row: row.strip().strip("|").split("|")  # noqa: E731
+    label, section = "", ""
     while i < len(lines):
         ln = lines[i]
         if not ln.strip() or ln.strip() == "---":
@@ -3533,10 +3726,18 @@ def markdown_to_html(md, paged=False):
         m = re.match(r"^(#{1,3}) (.*)", ln)
         if m:
             level = len(m.group(1))
-            if level == 2:
-                sections += 1
-            ident = f' id="sec-{sections}"' if level == 2 else ""
-            out.append(f"<h{level}{ident}>{_html_inline(m.group(2))}</h{level}>")
+            count += 1
+            inner = _html_inline(m.group(2))
+            label = html.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+            ident = ""
+            if level > 1:
+                ident = _heading_id(m.group(2), count)
+                if level == 2:
+                    section = ident
+                # Paged: a new page only before the recommendations and the sections after them (#71)
+                brk = ' class="pb"' if paged and level == 2 and ident in PAGE_BREAK_SECTIONS else ""
+                ident = f' id="{ident}"{brk}'
+            out.append(f"<h{level}{ident}>{inner}</h{level}>")
             i += 1
             if level == 1:
                 items = []
@@ -3552,9 +3753,17 @@ def markdown_to_html(md, paged=False):
             while i < len(lines) and lines[i].startswith("|"):
                 rows.append(lines[i])
                 i += 1
-            head = "".join(_html_cell(c, "th") for c in split_row(rows[0]))
-            body = "".join("<tr>" + "".join(_html_cell(c, "td") for c in split_row(r)) + "</tr>" for r in rows[2:])
-            table = f'<div class="tbl"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+            heads = split_row(rows[0])
+            nums = [c.strip().endswith(":") for c in split_row(rows[1])] if len(rows) > 1 else []
+            keyed = not heads[0].strip()           # an empty first header: the first column names each row
+            num = lambda j, nums=nums: ' class="num"' if j < len(nums) and nums[j] else ""  # noqa: E731
+            head = "".join(_html_cell(c, "th", f' scope="col"{num(j)}') for j, c in enumerate(heads))
+            body = "".join("<tr>" + "".join(_html_cell(c, "th", ' scope="row"') if keyed and j == 0
+                                            else _html_cell(c, "td", num(j)) for j, c in enumerate(split_row(r)))
+                           + "</tr>" for r in rows[2:])
+            short = " short" if len(rows) - 2 <= SHORT_TABLE_ROWS else ""
+            table = (f'<div class="tbl{short}" role="region" tabindex="0" aria-label="{html.escape(label or "table")}">'
+                     f'<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
             if paged and (max(len(r) for r in rows) > WIDE_ROW_CHARS or len(split_row(rows[0])) >= WIDE_COLS):
                 lead = []
                 while out and out[-1].startswith("<p>") and len(lead) < WIDE_LEAD_MAX:
@@ -3572,9 +3781,15 @@ def markdown_to_html(md, paged=False):
                 else:
                     items[-1][1].append(lines[i][4:])
                 i += 1
-            out.append("<ul>" + "".join(
-                f"<li>{_html_inline(t)}" + ("<ul>" + "".join(f"<li>{_html_inline(x)}</li>" for x in sub) + "</ul>" if sub else "")
-                + "</li>" for t, sub in items) + "</ul>")
+            lis = []
+            for t, sub in items:
+                text = _html_inline(t)
+                # A recommendation in section 7 is the target of the links to it (#69)
+                mark = re.search(r'<a class="prio p\d" href="#rec-(\d+)">', text) if section == "sec-7" else None
+                ident = f' id="rec-{mark.group(1)}"' if mark and text.index(mark.group(0)) < 80 else ""
+                lis.append(f"<li{ident}>{text}" + ("<ul>" + "".join(f"<li>{_html_inline(x)}</li>" for x in sub) + "</ul>"
+                                                   if sub else "") + "</li>")
+            out.append("<ul>" + "".join(lis) + "</ul>")
             continue
         # Paragraph: up to the next block this converter handles. A line that starts like a block but is
         # not one (e.g. '####', '----') still advances, so no input can stall the loop
@@ -3619,29 +3834,57 @@ def render_html(result, sites, missing, args, now, paged=False):
     title = html.escape(title_for(sites, missing, args, literal=True))
     sections = markdown_to_html("## " + rest if rest else "", paged)
     org = html.escape(theme["org"]) if theme else ""
-    logo = (theme or {}).get("logos", {}).get("cover" if paged else "header")
+    light = paged and (theme or {}).get("cover") == "light"
+    logo = (theme or {}).get("logos", {}).get("cover" if paged and not light else "header")
     label = html.escape(md_inline(args.classification, literal=True)) if args.classification else ""
-    cover = ('<header class="cover">' + (f'<p class="cover-class">{label}</p>' if paged and label else "")
+    toc = _toc(sections)
+    status = f'<p class="status">{_html_inline(status_line(result))}</p>' if paged else ""
+    cover = (f'<header class="cover{" light" if light else ""}">'
+             + (f'<p class="cover-class">{label}</p>' if paged and label else "")
              + (f'<img class="cover-logo" alt="{org}" src="{logo}">' if logo else "")
-             + f'{markdown_to_html(head_md)}\n<p class="attrib">{html.escape(attribution(now))}</p></header>\n')
+             + f'{markdown_to_html(head_md)}\n{status}' + (toc if paged else "")
+             + f'<p class="attrib">{html.escape(attribution(now))}</p></header>\n')
     css = HTML_CSS + (PRINT_CSS if paged else "") + theme_css(theme, paged)
     running = ""
     if paged:
         header_title = html.escape(md_inline((theme or {}).get("labels", {}).get("header_title")
                                              or title_for(sites, missing, args, literal=True), literal=True))
         header_logo = (theme or {}).get("logos", {}).get("header")
-        running = (f'<div class="run-title">{header_title}</div>' + (f'<div class="run-class">{label}</div>' if label else "")
+        # A loose printed page can be dated (footer, left); the classification heads every page as well (#71)
+        dated = html.escape(f"Prepared {now.strftime('%Y-%m-%d')} · {SCRIPT_NAME} v{SCRIPT_VERSION}")
+        running = (f'<div class="run-title">{header_title}</div><p class="run-dated">{dated}</p>'
                    + (f'<div class="run-logo"><img alt="{org}" src="{header_logo}"></div>' if header_logo else "") + "\n")
-        toc = "".join(f'<li><a href="#{ident}">{text}</a></li>'
-                      for ident, text in re.findall(r'<h2 id="(sec-\d+)">(.*?)</h2>', sections))
-        sections = f'<nav class="toc"><h2>Contents</h2><ol>{toc}</ol></nav>\n{sections}'
+        if label:
+            css += ('\n@page{@top-right{content:string(cls) "  ·  " string(section,start);font-size:8pt;font-weight:700;'
+                    'color:#1d2330}}\n')
+    else:
+        skip = '<a class="skip" href="#sec-7">Skip to recommended actions</a>\n' if 'id="sec-7"' in sections else ""
+        sections = f"{toc}\n{sections}"
+        cover = skip + cover
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
+            "<meta name=\"color-scheme\" content=\"light dark\">\n"
             f"<meta name=\"generator\" content=\"{SCRIPT_NAME} {SCRIPT_VERSION}\">\n"
             + (f"<meta name=\"author\" content=\"{org}\">\n" if org else "")
             + f"<title>{title}</title>\n<style>{css}</style></head>\n<body><main>\n{running}{cover}"
-            f"{sections}\n<footer>" + (f"{label} · " if label else "")
-            + f"{html.escape(attribution(now))}</footer>\n</main></body></html>\n")
+            f"{sections}\n</main>\n<footer>" + (f"{label} · " if label else "")
+            + f"{html.escape(attribution(now))}</footer>\n</body></html>\n")
+
+
+def _toc(sections):
+    """Contents: the numbered sections and their numbered sub-sections, as links (screen and PDF cover)."""
+    items, current, current_sub = [], None, []
+    for level, ident, text in re.findall(r'<h([23]) id="(sec-[\d-]+)"[^>]*>(.*?)</h\1>', sections):
+        entry = f'<li><a href="#{ident}">{text}</a>'
+        if level == "2":
+            if current is not None:
+                items.append(current + ("<ol>" + "".join(current_sub) + "</ol>" if current_sub else "") + "</li>")
+            current, current_sub = entry, []
+        elif current is not None:
+            current_sub.append(entry + "</li>")
+    if current is not None:
+        items.append(current + ("<ol>" + "".join(current_sub) + "</ol>" if current_sub else "") + "</li>")
+    return f'<nav class="toc" aria-label="Contents"><p class="toc-title">Contents</p><ol>{"".join(items)}</ol></nav>'
 
 
 def _weasyprint():
@@ -4055,7 +4298,12 @@ def build_parser():
                      "recommendations from a declarative rule catalog with an executive summary; with\n"
                      "--compare, the changes since an earlier sweep of the site. It can write a brief for a\n"
                      "language model and merge the summary written from it, checked against the facts.\n"
-                     "Read-only and offline: it never calls a model or the network."),
+                     "Read-only and offline: it never calls a model or the network.\n\n"
+                     "Examples:\n"
+                     "  nic-report.py -R sweeps -s SITE1                     one site, Markdown to stdout\n"
+                     "  nic-report.py -R sweeps -O html -o fleet.html        every site, one HTML page\n"
+                     "  nic-report.py -R sweeps -s SITE1 -O pdf -o site1.pdf -c 'internal'\n"
+                     "  nic-report.py -C sweeps/SITE1/OLD_STAMP sweeps/SITE1/NEW_STAMP   changes between two sweeps"),
         epilog=("--import takes SITE and every following path: put SWEEP_DIRs before it, or end its list with --.\n"
                 f"-O pdf needs WeasyPrint ({PDF_PACKAGE_HINT}) and -o FILE.\n"
                 f"Environment: {THEME_ENV}=DIR selects a theme for html and pdf when --theme is not given;\n"
