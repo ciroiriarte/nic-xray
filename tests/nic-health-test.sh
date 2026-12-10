@@ -1666,13 +1666,41 @@ i40e 0000:99:00.0: Firmware recovery mode detected. Limiting functionality.
 i40e 0000:02:00.0: firmware recovery mode detected
 foo: 0000:01:00.1 Firmware recovery mode detected
 foo : Firmware recovery mode detected
+ice 0000:98:00.0: Firmware recovery mode detected. Limiting functionality.
+ice 0000:98:00.0: Firmware recovery mode detected. Limiting functionality.
+i40e 0000:97:00.0: Firmware recovery mode detected. Limiting functionality.
+kernel: Firmware recovery mode detected
+0000:96:00.0: Firmware recovery mode detected
+i40e 0000:95:00.0: Refer to the Intel(R) Ethernet Adapters and Devices User Guide for details on firmware recovery mode.
+ic$e 0000:94:00.0: Firmware recovery mode detected. Limiting functionality.
+x 0000:93:00.0: link down; 0000:92:00.0: Firmware recovery mode detected
+i40e 0000:03:00.0: Firmware recovery mode detected. Limiting functionality.
 EOF2
 declare -A FWR=()
 FWR_ERR=$(count_fw_recovery FWR < "$FIX/kernel_log_fw" 2>&1 >/dev/null)
 assert_eq "fw recovery bare colon token: no stderr" "" "$FWR_ERR"
 count_fw_recovery FWR < "$FIX/kernel_log_fw"
-assert_eq "fw recovery counted per function" "2 0 0 1" "${FWR[eth0]} ${FWR[eth1]} ${FWR[eth2]} ${FWR[eth3]}"
+assert_eq "fw recovery counted per function" "2 0 0 2" "${FWR[eth0]} ${FWR[eth1]} ${FWR[eth2]} ${FWR[eth3]}"
 assert_eq "fw recovery unknown BDF not added" "" "${FWR[0000:99:00.0]:-}"
+# Functions of no evaluated port are counted apart, with the driver that logged them
+declare -A FWRB=() FWRD=()
+count_fw_recovery FWR FWRB FWRD < "$FIX/kernel_log_fw"
+assert_eq "fw recovery ports unchanged with BDF arrays" "2 0 0 2" "${FWR[eth0]} ${FWR[eth1]} ${FWR[eth2]} ${FWR[eth3]}"
+assert_eq "fw recovery other functions" "0000:92:00.0=1 0000:94:00.0=1 0000:96:00.0=1 0000:97:00.0=1 0000:98:00.0=2 0000:99:00.0=1" \
+    "$(for B in "${!FWRB[@]}"; do printf '%s=%s\n' "$B" "${FWRB[$B]}"; done | LC_ALL=C sort | paste -sd' ')"
+assert_eq "fw recovery logging driver" "ice i40e -" "${FWRD[0000:98:00.0]} ${FWRD[0000:99:00.0]} ${FWRD[0000:96:00.0]:--}"
+assert_eq "fw recovery: non-BDF word never counted" "" "${FWRB[kernel]:-}"
+assert_eq "fw recovery: odd driver word counted, not recorded" "1 -" "${FWRB[0000:94:00.0]} ${FWRD[0000:94:00.0]:--}"
+assert_eq "fw recovery: BDF word without the message skipped" "- 1 -" "${FWRB[0000:93:00.0]:--} ${FWRB[0000:92:00.0]} ${FWRD[0000:92:00.0]:--}"
+# Two arrays: the driver array falls back to a local one
+declare -A FWRB2=()
+count_fw_recovery FWR FWRB2 < "$FIX/kernel_log_fw"
+assert_eq "fw recovery two arrays" "2" "${FWRB2[0000:98:00.0]}"
+# Upper-case hex folds to the port's lower-case BDF
+FWR_SAVED_BDF="${PORT_BDF[3]}"; PORT_BDF[3]="0000:af:00.0"
+count_fw_recovery FWR FWRB2 <<< "i40e 0000:AF:00.0: Firmware recovery mode detected. Limiting functionality."
+assert_eq "fw recovery upper-case BDF folded" "1 0" "${FWR[eth3]} ${#FWRB2[@]}"
+PORT_BDF[3]="$FWR_SAVED_BDF"
 LOOKBACK_STATE="$LOOKBACK_OK"
 LOOKBACK_DOWNS=([eth0]=0 [eth1]=0 [eth2]=0 [eth3]=0)
 LOOKBACK_FW_RECOVERY=([eth0]=2 [eth1]=0 [eth2]=0 [eth3]=1)
@@ -1681,6 +1709,38 @@ assert_eq "fw recovery CRIT" "CRIT" "$(sev_of generic.fw.recovery eth0)"
 assert_eq "fw recovery CRIT (ice)" "CRIT" "$(sev_of generic.fw.recovery eth3)"
 assert_eq "fw recovery: no row without messages" "MISSING" "$(sev_of generic.fw.recovery eth1)"
 assert_eq "fw recovery metrics" '"recovery_messages": 2, "window_min": 60' "$(metrics_of generic.fw.recovery eth0)"
+# No netdev for the function (ice in recovery mode, or gone): one ASIC row per BDF. A function with a
+# netdev that the run does not evaluate (-i) gets none
+mkdir -p "$SYSFS_PCI/0000:98:00.0" "$SYSFS_PCI/0000:97:00.0/net/ens9"
+printf '0x8086\n' > "$SYSFS_PCI/0000:98:00.0/vendor"
+printf '0x1593\n' > "$SYSFS_PCI/0000:98:00.0/device"
+LOOKBACK_FW_RECOVERY_BDF=([0000:98:00.0]=2 [0000:97:00.0]=1 [0000:99:00.0]=1)
+LOOKBACK_FW_RECOVERY_DRV=([0000:98:00.0]=ice [0000:97:00.0]=i40e [0000:99:00.0]=i40e)
+reset_results; check_lookback
+assert_eq "fw recovery no netdev: CRIT" "CRIT" "$(sev_of generic.fw.recovery 0000:98:00.0)"
+assert_eq "fw recovery no netdev: asic scope" "asic" "$(for i in "${!REC_TARGET[@]}"; do [[ "${REC_TARGET[i]}" == 0000:98:00.0 ]] && printf '%s' "${REC_SCOPE[i]}"; done)"
+assert_eq "fw recovery no netdev: evidence" "2 '0000:98:00.0: Firmware recovery mode detected' message(s) from ice in the kernel journal, last 60 min (current boot); no network interface; PCI 8086:1593" \
+    "$(for i in "${!REC_TARGET[@]}"; do [[ "${REC_TARGET[i]}" == 0000:98:00.0 ]] && printf '%s' "${REC_EVIDENCE[i]}"; done)"
+assert_eq "fw recovery no netdev: metrics" '"recovery_messages": 2, "window_min": 60' "$(metrics_of generic.fw.recovery 0000:98:00.0)"
+assert_eq "fw recovery function gone: CRIT" "CRIT" "$(sev_of generic.fw.recovery 0000:99:00.0)"
+assert_eq "fw recovery function gone: evidence" "yes" \
+    "$(for i in "${!REC_TARGET[@]}"; do [[ "${REC_TARGET[i]}" == 0000:99:00.0 && "${REC_EVIDENCE[i]}" == *"from i40e "*"; PCI function no longer present" ]] && printf 'yes'; done)"
+assert_eq "fw recovery netdev not evaluated: no row" "MISSING" "$(sev_of generic.fw.recovery 0000:97:00.0)"
+# Present, but vendor/device unreadable: no PCI ID in the evidence
+mkdir -p "$SYSFS_PCI/0000:91:00.0"
+LOOKBACK_FW_RECOVERY_BDF=([0000:91:00.0]=1); LOOKBACK_FW_RECOVERY_DRV=()
+reset_results; check_lookback
+assert_eq "fw recovery no PCI ID: evidence" "1 '0000:91:00.0: Firmware recovery mode detected' message(s) in the kernel journal, last 60 min (current boot); no network interface" \
+    "$(for i in "${!REC_TARGET[@]}"; do [[ "${REC_TARGET[i]}" == 0000:91:00.0 ]] && printf '%s' "${REC_EVIDENCE[i]}"; done)"
+rm -rf "$SYSFS_PCI/0000:91:00.0"
+LOOKBACK_FW_RECOVERY_BDF=([0000:98:00.0]=2 [0000:97:00.0]=1 [0000:99:00.0]=1)
+LOOKBACK_FW_RECOVERY_DRV=([0000:98:00.0]=ice [0000:97:00.0]=i40e [0000:99:00.0]=i40e)
+reset_results; check_lookback
+assert_eq "fw recovery rows sorted by BDF, after ports" "eth0 eth3 0000:98:00.0 0000:99:00.0" \
+    "$(for i in "${!REC_CHECK[@]}"; do [[ "${REC_CHECK[i]}" == generic.fw.recovery ]] && printf '%s ' "${REC_TARGET[i]}"; done | sed 's/ $//')"
+LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()
+reset_results; check_lookback
+assert_eq "fw recovery: no function row without messages" "0" "$(for i in "${!REC_CHECK[@]}"; do [[ "${REC_CHECK[i]}" == generic.fw.recovery && "${REC_SCOPE[i]}" == asic ]] && printf x; done | wc -c | tr -d ' ')"
 INTERVAL=0
 reset_results; check_lookback
 assert_eq "fw recovery CRIT in absolute mode" "CRIT" "$(sev_of generic.fw.recovery eth0)"
@@ -1692,8 +1752,36 @@ cp "$FIX/kernel_log_fw" "$FIX/kernel_log"
 journal_stub 0
 lookback_run
 assert_eq "collect_lookback fills fw recovery" "$LOOKBACK_OK 2" "$LOOKBACK_STATE ${LOOKBACK_FW_RECOVERY[eth0]}"
+assert_eq "collect_lookback fills other functions" "2 ice" "${LOOKBACK_FW_RECOVERY_BDF[0000:98:00.0]} ${LOOKBACK_FW_RECOVERY_DRV[0000:98:00.0]}"
+# Discovery found no NIC (the only one is in recovery mode, no netdev): the journal is still read,
+# and a failed read says so, as with NICs found
+SAVED_PORT_DECL=$(declare -p PORT_IFACE); PORT_IFACE=()
+no_nic_run() { LOOKBACK_STATE=""; LOOKBACK_ERR=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=(); reset_results; check_no_nic; }
+no_nic_rows() { printf '%s\n' "${REC_CHECK[@]}" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'; }  # checks present
+no_nic_run
+assert_eq "no NIC: discovery UNKNOWN kept" "UNKNOWN" "$(sev_of discovery.pci "$HOSTNAME")"
+assert_eq "no NIC: fw recovery CRIT for the function" "CRIT" "$(sev_of generic.fw.recovery 0000:98:00.0)"
+assert_eq "no NIC: only discovery and recovery rows" "discovery.pci generic.fw.recovery" "$(no_nic_rows)"
+journal_stub 1 "Failed to open journal: Permission denied"
+no_nic_run
+assert_eq "no NIC, journal fails: UNKNOWN look-back row" "UNKNOWN" "$(sev_of generic.link.lookback "$HOSTNAME")"
+assert_eq "no NIC, journal fails: rows" "discovery.pci generic.link.lookback" "$(no_nic_rows)"
+journal_stub 1 "No journal files were found."
+no_nic_run
+assert_eq "no NIC, no kernel journal: N/A look-back row" "N/A" "$(sev_of generic.link.lookback "$HOSTNAME")"
 TOOL_PATH[journalctl]=""
-LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=()
+no_nic_run
+assert_eq "no NIC, no journalctl: N/A look-back row" "N/A journalctl not found" \
+    "$(sev_of generic.link.lookback "$HOSTNAME") $(for i in "${!REC_CHECK[@]}"; do [[ "${REC_CHECK[i]}" == generic.link.lookback ]] && printf '%s' "${REC_EVIDENCE[i]}"; done)"
+TOOL_PATH[journalctl]="$JOURNAL_STUB"; journal_stub 0
+SAVED_LOOKBACK="$LOOKBACK"; LOOKBACK=0
+no_nic_run
+assert_eq "no NIC, -L 0: discovery row only" "discovery.pci" "$(no_nic_rows)"
+LOOKBACK="$SAVED_LOOKBACK"
+eval "$SAVED_PORT_DECL"
+TOOL_PATH[journalctl]=""
+rm -rf "$SYSFS_PCI/0000:98:00.0" "$SYSFS_PCI/0000:97:00.0"
+LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=(); LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()
 
 # --- Known PCI issues (generic.known_issue, #57) ---
 # Same port, PCI ID swapped: X710 (8086:1572) is judged; XXV710 (158b) and E810 (159b) get no row

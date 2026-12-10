@@ -56,6 +56,9 @@
 #   - 2026-12-05: generic.known_issue asks lldpctl even when the i40e firmware LLDP agent is
 #                 active: lldpd still sees the peer on X710 NVM 9.56 (#60). The agent is named in
 #                 the evidence, and as the likely cause when there is no neighbour (N/A)
+#   - 2026-12-05: generic.fw.recovery also reports a PCI function that logged recovery mode but
+#                 has no network interface (ice in recovery mode registers none, or the function
+#                 is gone): one CRIT row per BDF, ASIC scope, so the event is never left unreported
 #
 # Version: 2.16.0
 
@@ -423,6 +426,9 @@ declare -A DEEP_RX_MILLI=() DEEP_RX_TEXT=() DEEP_RX_MODULE=() DEEP_RX_LINK=()
 declare -A LOOKBACK_DOWNS=()
 # Firmware recovery mode messages per port in the same window: LOOKBACK_FW_RECOVERY[IFACE]=count
 declare -A LOOKBACK_FW_RECOVERY=()
+# ... and per PCI function that no evaluated port has: LOOKBACK_FW_RECOVERY_BDF[BDF]=count,
+# LOOKBACK_FW_RECOVERY_DRV[BDF]=logging driver
+declare -A LOOKBACK_FW_RECOVERY_BDF=() LOOKBACK_FW_RECOVERY_DRV=()
 LOOKBACK_STATE=""
 # Set by count_lldp_vlan_names: LLDP neighbours seen, and the most VLAN names one of them advertises
 LLDP_NEIGHBOURS=0
@@ -540,7 +546,9 @@ usage() {
     echo -e " generic.link.lookback  Link-down messages in the last -L minutes (WARN); $LOOKBACK_CRIT_DOWNS or more while"
     echo -e "                        still flapping in the window (CRIT)"
     echo -e " generic.fw.recovery    Firmware recovery mode message (i40e/ice) in the last -L minutes (CRIT;"
-    echo -e "                        no row when none)"
+    echo -e "                        no row when none). A PCI function without a network interface (ice in"
+    echo -e "                        recovery mode, or gone) gets its own row, scope asic, target the BDF,"
+    echo -e "                        also with -i (no interface can select it)"
     echo -e " generic.known_issue    Port with a known PCI advisory (Intel X710, 8086:1572: firmware recovery"
     echo -e "                        mode on large LLDP PDUs): the LLDP peer advertises more than the Junos"
     echo -e "                        default of $JUNOS_DEFAULT_MAX_VLAN_NAMES VLAN names (WARN), at most $JUNOS_DEFAULT_MAX_VLAN_NAMES (OK); peer not visible:"
@@ -2565,14 +2573,18 @@ count_link_downs() {
 
 # Count firmware recovery mode messages per evaluated port in kernel log text on stdin
 # A line counts once, for the port whose PCI function is named by a word equal to "BDF:" when the
-# rest of the line starts with FW_RECOVERY_MSG (the driver logs it per function, not per netdev)
-# Args: name of the associative array to fill (every port gets an entry, 0 when none)
+# rest of the line starts with FW_RECOVERY_MSG (the driver logs it per function, not per netdev).
+# A line naming a PCI function (BDF_RE) of no evaluated port counts for that function instead: ice
+# in recovery mode registers no netdev, so no port can carry it
+# Args: names of the associative arrays to fill: per port (every port gets an entry, 0 when none);
+# optional, per other PCI function and its logging driver (the word before "BDF:", if any)
 count_fw_recovery() {
-    local -n _R="$1"
-    local LINE WORD REST IFACE N i
+    local -A _NO_BDF=() _NO_DRV=()
+    local -n _R="$1" _RB="${2:-_NO_BDF}" _RD="${3:-_NO_DRV}"
+    local LINE WORD REST IFACE BDF N i
     local -a WORDS
     local -A BDF_IFACE=()
-    _R=()
+    _R=(); _RB=(); _RD=()
     for i in "${!PORT_IFACE[@]}"; do
         _R["${PORT_IFACE[i]}"]=0
         [[ -n "${BDF_IFACE[${PORT_BDF[i]}]+x}" ]] || BDF_IFACE["${PORT_BDF[i]}"]="${PORT_IFACE[i]}"
@@ -2582,21 +2594,29 @@ count_fw_recovery() {
         read -r -a WORDS <<< "$LINE"
         for (( i = 0; i < ${#WORDS[@]} - 1; i++ )); do
             WORD="${WORDS[i]}"
-            [[ "$WORD" == *: && -n "${WORD%:}" && -n "${BDF_IFACE[${WORD%:}]+x}" ]] || continue
+            BDF="${WORD%:}"
+            BDF="${BDF,,}"
+            [[ "$WORD" == *: && -n "$BDF" ]] || continue
+            [[ -n "${BDF_IFACE[$BDF]+x}" || "$BDF" =~ $BDF_RE ]] || continue
             REST="${WORDS[*]:i+1}"
-            if [[ "$REST" == "$FW_RECOVERY_MSG"* ]]; then
-                IFACE="${BDF_IFACE[${WORD%:}]}"
+            [[ "$REST" == "$FW_RECOVERY_MSG"* ]] || continue
+            if [[ -n "${BDF_IFACE[$BDF]+x}" ]]; then
+                IFACE="${BDF_IFACE[$BDF]}"
                 N="${_R[$IFACE]}"
                 _R["$IFACE"]=$(( N + 1 ))
-                break
+            else
+                N="${_RB[$BDF]:-0}"
+                _RB["$BDF"]=$(( N + 1 ))
+                (( i > 0 )) && [[ "${WORDS[i-1]}" =~ ^[A-Za-z0-9_-]+$ ]] && _RD["$BDF"]="${WORDS[i-1]}"
             fi
+            break
         done
     done
 }
 
 # Query the kernel journal once for the look-back window and count link-downs per port
 # Sets LOOKBACK_STATE (LOOKBACK_OK/NOTOOL/ABSENT/FAILED), LOOKBACK_ERR, LOOKBACK_DOWNS and
-# LOOKBACK_FW_RECOVERY
+# LOOKBACK_FW_RECOVERY, LOOKBACK_FW_RECOVERY_BDF and LOOKBACK_FW_RECOVERY_DRV
 collect_lookback() {
     local OUT ERR RC=0
     local -a CMD=()
@@ -2613,7 +2633,7 @@ collect_lookback() {
     OUT=$(LC_ALL=C "${CMD[@]}" 2>/dev/null) || RC=$?
     if (( RC == 0 )); then
         count_link_downs LOOKBACK_DOWNS <<< "$OUT"
-        count_fw_recovery LOOKBACK_FW_RECOVERY <<< "$OUT"
+        count_fw_recovery LOOKBACK_FW_RECOVERY LOOKBACK_FW_RECOVERY_BDF LOOKBACK_FW_RECOVERY_DRV <<< "$OUT"
         LOOKBACK_STATE="$LOOKBACK_OK"
     elif [[ -n "${TOOL_PATH[timeout]:-}" ]] && (( RC == DEEP_TIMEOUT_RC || RC == DEEP_KILLED_RC )); then
         # timeout(1) exit codes, shared with deep mode; checked first, partial output is ignored
@@ -2687,6 +2707,60 @@ check_fw_recovery() {
         "$DESIGN_REF §6.1" "$METRICS"
 }
 
+# True when the PCI function has a network interface (sysfs net/ entry)
+bdf_has_netdev() {
+    local P
+    for P in "$SYSFS_PCI/$1/net/"*; do
+        [[ -e "$P" ]] && return 0
+    done
+    return 1
+}
+
+# generic.fw.recovery for a PCI function that logged recovery mode but has no network interface, so
+# no port row can carry it: ice in recovery mode registers devlink only, and a function that is gone
+# has none either. ASIC scope, target the BDF (as devlink health's pci/BDF records). Reported even
+# with -i, as no interface can select it; a function with a netdev that the run does not evaluate
+# (-i) is skipped: its port row covers it when selected
+check_fw_recovery_bdf() {
+    local BDF="$1"
+    local N="${LOOKBACK_FW_RECOVERY_BDF[$BDF]}" DRV="${LOOKBACK_FW_RECOVERY_DRV[$BDF]:-}"
+    local VEN DEV WHAT METRICS=""
+    bdf_has_netdev "$BDF" && return 0
+    if [[ -e "$SYSFS_PCI/$BDF" ]]; then
+        WHAT="no network interface"
+        if VEN=$(read_attr "$SYSFS_PCI/$BDF/vendor") && DEV=$(read_attr "$SYSFS_PCI/$BDF/device"); then
+            WHAT+="; PCI ${VEN#0x}:${DEV#0x}"
+        fi
+    else
+        WHAT="PCI function no longer present"
+    fi
+    metric_int recovery_messages "$N"
+    metric_int window_min "$LOOKBACK"
+    add_record "asic" "$BDF" "generic.fw.recovery" "$N" "message/${LOOKBACK}m" ">=1 CRIT" "$SEV_CRIT" \
+        "$N '$BDF: $FW_RECOVERY_MSG' message(s)${DRV:+ from $DRV} in the kernel journal, last $LOOKBACK min (current boot); $WHAT" \
+        "Firmware is in recovery mode and the function has no port to check: follow the vendor's firmware recovery procedure; 'devlink dev info pci/$BDF' shows the firmware, 'journalctl -k --since -${LOOKBACK}min' shows when" \
+        "$DESIGN_REF §6.1" "$METRICS"
+}
+
+# generic.fw.recovery for every PCI function without a network interface, in BDF order
+check_fw_recovery_functions() {
+    local BDF
+    while IFS= read -r BDF; do
+        [[ -n "$BDF" ]] && check_fw_recovery_bdf "$BDF"
+    done < <(printf '%s\n' "${!LOOKBACK_FW_RECOVERY_BDF[@]}" | LC_ALL=C sort)
+    return 0
+}
+
+# discovery.pci when no NIC was found. A function in firmware recovery mode may be the very reason
+# (no netdev), so the journal is still read: check_lookback, with no port, reports generic.fw.recovery
+# for functions without one, or the host record when the journal could not be read
+check_no_nic() {
+    add_record "host" "$HOSTNAME" "discovery.pci" "0" "NICs" ">=1" "$SEV_UNKNOWN" \
+        "no physical PCI network interface found" "Nothing to evaluate; check -i/--interface or that NIC drivers are loaded" "$DESIGN_REF §4.3"
+    collect_lookback
+    check_lookback
+}
+
 # Look-back for every port, or one host record when the journal could not be read
 check_lookback() {
     local IDX CHECK="generic.link.lookback" REF="$DESIGN_REF §6.1"
@@ -2694,6 +2768,7 @@ check_lookback() {
         "$LOOKBACK_OK")
             for IDX in "${!PORT_IFACE[@]}"; do check_link_lookback "$IDX"; done
             for IDX in "${!PORT_IFACE[@]}"; do check_fw_recovery "$IDX"; done
+            check_fw_recovery_functions
             ;;
         "$LOOKBACK_NOTOOL")
             add_record "host" "$HOSTNAME" "$CHECK" "-" "" "-" "$SEV_NA" "journalctl not found" \
@@ -3157,8 +3232,7 @@ main() {
     discover
 
     if (( ${#ASIC_IDS[@]} == 0 )); then
-        add_record "host" "$HOSTNAME" "discovery.pci" "0" "NICs" ">=1" "$SEV_UNKNOWN" \
-            "no physical PCI network interface found" "Nothing to evaluate; check -i/--interface or that NIC drivers are loaded" "$DESIGN_REF §4.3"
+        check_no_nic
     else
         if [[ -n "${TOOL_PATH[devlink]}" ]]; then
             if OUT=$(LC_ALL=C devlink port show 2>&1); then
