@@ -1755,7 +1755,7 @@ assert_eq "collect_lookback fills fw recovery" "$LOOKBACK_OK 2" "$LOOKBACK_STATE
 assert_eq "collect_lookback fills other functions" "2 ice" "${LOOKBACK_FW_RECOVERY_BDF[0000:98:00.0]} ${LOOKBACK_FW_RECOVERY_DRV[0000:98:00.0]}"
 # Discovery found no NIC (the only one is in recovery mode, no netdev): the journal is still read,
 # and a failed read says so, as with NICs found
-SAVED_PORTS=$(declare -p PORT_IFACE); PORT_IFACE=()
+SAVED_PORT_DECL=$(declare -p PORT_IFACE); PORT_IFACE=()
 no_nic_run() { LOOKBACK_STATE=""; LOOKBACK_ERR=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=(); reset_results; check_no_nic; }
 no_nic_rows() { printf '%s\n' "${REC_CHECK[@]}" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'; }  # checks present
 no_nic_run
@@ -1778,7 +1778,7 @@ SAVED_LOOKBACK="$LOOKBACK"; LOOKBACK=0
 no_nic_run
 assert_eq "no NIC, -L 0: discovery row only" "discovery.pci" "$(no_nic_rows)"
 LOOKBACK="$SAVED_LOOKBACK"
-eval "$SAVED_PORTS"
+eval "$SAVED_PORT_DECL"
 TOOL_PATH[journalctl]=""
 rm -rf "$SYSFS_PCI/0000:98:00.0" "$SYSFS_PCI/0000:97:00.0"
 LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=(); LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()
