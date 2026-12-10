@@ -1758,9 +1758,11 @@ assert_eq "collect_lookback fills other functions" "2 ice" "${LOOKBACK_FW_RECOVE
 SAVED_PORT_DECL=$(declare -p PORT_IFACE); PORT_IFACE=()
 no_nic_run() { LOOKBACK_STATE=""; LOOKBACK_ERR=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=(); reset_results; check_no_nic; }
 no_nic_rows() {  # every row, in order, as check:target (the host as HOST): a duplicate row shows
-    local i
+    local i TARGET
     for i in "${!REC_CHECK[@]}"; do
-        printf '%s:%s ' "${REC_CHECK[i]}" "${REC_TARGET[i]/#$HOSTNAME/HOST}"
+        TARGET="${REC_TARGET[i]}"
+        [[ "$TARGET" == "$HOSTNAME" ]] && TARGET="HOST"
+        printf '%s:%s ' "${REC_CHECK[i]}" "$TARGET"
     done | sed 's/ $//'
 }
 no_nic_run
