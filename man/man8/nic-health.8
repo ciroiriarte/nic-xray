@@ -240,8 +240,8 @@ absolute mode: the firmware stays in recovery mode, with port functions limited,
 until it is recovered. An event detector: a row only when the message is found,
 none otherwise. A PCI function that logged it but has no network interface
 (ice in recovery mode registers none, or the function is gone) gets its own
-CRIT row, scope asic and target the BDF, so the event is never dropped. It is
-reported even with
+CRIT row, scope asic and target the BDF, so the event is never dropped, also
+when discovery finds no NIC at all. It is reported even with
 .BR \-i ,
 as no interface can select it; a function whose network interface is not
 evaluated

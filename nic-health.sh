@@ -2742,16 +2742,33 @@ check_fw_recovery_bdf() {
         "$DESIGN_REF §6.1" "$METRICS"
 }
 
+# generic.fw.recovery for every PCI function without a network interface, in BDF order
+check_fw_recovery_functions() {
+    local BDF
+    while IFS= read -r BDF; do
+        [[ -n "$BDF" ]] && check_fw_recovery_bdf "$BDF"
+    done < <(printf '%s\n' "${!LOOKBACK_FW_RECOVERY_BDF[@]}" | LC_ALL=C sort)
+    return 0
+}
+
+# discovery.pci when no NIC was found. A function in firmware recovery mode may be the very reason
+# (no netdev), so the journal is still read for generic.fw.recovery on functions without one
+check_no_nic() {
+    add_record "host" "$HOSTNAME" "discovery.pci" "0" "NICs" ">=1" "$SEV_UNKNOWN" \
+        "no physical PCI network interface found" "Nothing to evaluate; check -i/--interface or that NIC drivers are loaded" "$DESIGN_REF §4.3"
+    collect_lookback
+    [[ "$LOOKBACK_STATE" == "$LOOKBACK_OK" ]] && check_fw_recovery_functions
+    return 0
+}
+
 # Look-back for every port, or one host record when the journal could not be read
 check_lookback() {
-    local IDX BDF CHECK="generic.link.lookback" REF="$DESIGN_REF §6.1"
+    local IDX CHECK="generic.link.lookback" REF="$DESIGN_REF §6.1"
     case "$LOOKBACK_STATE" in
         "$LOOKBACK_OK")
             for IDX in "${!PORT_IFACE[@]}"; do check_link_lookback "$IDX"; done
             for IDX in "${!PORT_IFACE[@]}"; do check_fw_recovery "$IDX"; done
-            while IFS= read -r BDF; do
-                [[ -n "$BDF" ]] && check_fw_recovery_bdf "$BDF"
-            done < <(printf '%s\n' "${!LOOKBACK_FW_RECOVERY_BDF[@]}" | LC_ALL=C sort)
+            check_fw_recovery_functions
             ;;
         "$LOOKBACK_NOTOOL")
             add_record "host" "$HOSTNAME" "$CHECK" "-" "" "-" "$SEV_NA" "journalctl not found" \
@@ -3215,8 +3232,7 @@ main() {
     discover
 
     if (( ${#ASIC_IDS[@]} == 0 )); then
-        add_record "host" "$HOSTNAME" "discovery.pci" "0" "NICs" ">=1" "$SEV_UNKNOWN" \
-            "no physical PCI network interface found" "Nothing to evaluate; check -i/--interface or that NIC drivers are loaded" "$DESIGN_REF §4.3"
+        check_no_nic
     else
         if [[ -n "${TOOL_PATH[devlink]}" ]]; then
             if OUT=$(LC_ALL=C devlink port show 2>&1); then

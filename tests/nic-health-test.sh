@@ -1753,6 +1753,15 @@ journal_stub 0
 lookback_run
 assert_eq "collect_lookback fills fw recovery" "$LOOKBACK_OK 2" "$LOOKBACK_STATE ${LOOKBACK_FW_RECOVERY[eth0]}"
 assert_eq "collect_lookback fills other functions" "2 ice" "${LOOKBACK_FW_RECOVERY_BDF[0000:98:00.0]} ${LOOKBACK_FW_RECOVERY_DRV[0000:98:00.0]}"
+# Discovery found no NIC (the only one is in recovery mode, no netdev): the journal is still read
+LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()
+reset_results; check_no_nic
+assert_eq "no NIC: discovery UNKNOWN kept" "UNKNOWN" "$(sev_of discovery.pci "$HOSTNAME")"
+assert_eq "no NIC: fw recovery CRIT for the function" "CRIT" "$(sev_of generic.fw.recovery 0000:98:00.0)"
+SAVED_LOOKBACK="$LOOKBACK"; LOOKBACK=0; LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY_BDF=()
+reset_results; check_no_nic
+assert_eq "no NIC, -L 0: no fw recovery row" "MISSING" "$(sev_of generic.fw.recovery 0000:98:00.0)"
+LOOKBACK="$SAVED_LOOKBACK"
 TOOL_PATH[journalctl]=""
 rm -rf "$SYSFS_PCI/0000:98:00.0" "$SYSFS_PCI/0000:97:00.0"
 LOOKBACK_STATE=""; LOOKBACK_FW_RECOVERY=(); LOOKBACK_FW_RECOVERY_BDF=(); LOOKBACK_FW_RECOVERY_DRV=()
